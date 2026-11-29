@@ -11,7 +11,7 @@
  * - Telemetry Box: Vertices, Triangles, DRACO compression status, Draw Calls
  */
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -43,10 +43,13 @@ import {
   Boxes,
   Sparkles,
   ExternalLink,
-  Split
+  Split,
+  Ruler,
+  Trash2
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
+import { useInspectionData, MeasurementRecord } from '../context/InspectionDataContext';
 
 export type BuiltinModelId =
   | 'TERMINAL'
@@ -196,6 +199,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   onModelChange
 }) => {
   const { t, language } = useLanguage();
+  const { measurements, addMeasurement, clearMeasurements } = useInspectionData();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevInitialModelPropRef = useRef<BuiltinModelId>(initialModel);
@@ -210,6 +214,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<boolean>(false);
 
+  // Herramienta MEDIR (Raycaster 3D + Etiquetas proyectadas por ref)
+  const [isMeasureMode, setIsMeasureMode] = useState<boolean>(false);
+  const [pendingMeasurePoint, setPendingMeasurePoint] = useState<{ x: number; y: number; z: number } | null>(null);
+
   // Exploded View State (Cinemática y Despiece 3D)
   const [isExplodedView, setIsExplodedView] = useState<boolean>(false);
   const [explodeFactor, setExplodeFactor] = useState<number>(0);
@@ -223,6 +231,42 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const autoExplodeRef = useRef<boolean>(false);
   const autoRotateRef = useRef<boolean>(false);
   const showGuideLinesRef = useRef<boolean>(true);
+
+  const activeModelKey = uploadedModelName ? `upload:${uploadedModelName}` : activeModelId;
+  const activeModelDisplayName =
+    uploadedModelName || BLENDER_MODELS_REGISTRY[activeModelId]?.title || activeModelId;
+  const visibleMeasurements = useMemo(
+    () => measurements.filter((m) => m.modelKey === activeModelKey),
+    [measurements, activeModelKey]
+  );
+
+  const isMeasureModeRef = useRef<boolean>(false);
+  const normalizationFactorRef = useRef<number>(1);
+  const pendingPointRef = useRef<{ localPoint: THREE.Vector3; modelKey: string } | null>(null);
+  const activeModelKeyRef = useRef<string>(activeModelKey);
+  const activeModelDisplayNameRef = useRef<string>(activeModelDisplayName);
+  const addMeasurementRef = useRef(addMeasurement);
+  const measureLabelRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pendingLabelRef = useRef<HTMLDivElement | null>(null);
+  const measureRenderItemsRef = useRef<
+    Array<{
+      id: string;
+      localA: THREE.Vector3;
+      localB: THREE.Vector3;
+      markerA: THREE.Mesh;
+      markerB: THREE.Mesh;
+      line: THREE.Line;
+      posAttr: THREE.BufferAttribute;
+    }>
+  >([]);
+  const pendingRenderItemRef = useRef<{
+    localA: THREE.Vector3;
+    marker: THREE.Mesh;
+  } | null>(null);
+
+  activeModelKeyRef.current = activeModelKey;
+  activeModelDisplayNameRef.current = activeModelDisplayName;
+  addMeasurementRef.current = addMeasurement;
 
   const perfMonitorRef = useRef<{
     lastTime: number;
@@ -272,6 +316,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     currentMeshGroup: THREE.Group | null;
     pmremGenerator: THREE.PMREMGenerator | null;
     guideLinesGroup: THREE.Group | null;
+    measureGroup: THREE.Group | null;
   }>({
     scene: null,
     camera: null,
@@ -279,7 +324,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     controls: null,
     currentMeshGroup: null,
     pmremGenerator: null,
-    guideLinesGroup: null
+    guideLinesGroup: null,
+    measureGroup: null
   });
 
   const uploadedModelRef = useRef<{
@@ -306,11 +352,90 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               mesh.material.dispose();
             }
           }
+        } else if ((child as THREE.Line).isLine) {
+          const line = child as THREE.Line;
+          if (line.geometry) line.geometry.dispose();
+          if (line.material) {
+            if (Array.isArray(line.material)) {
+              line.material.forEach((mat) => mat.dispose());
+            } else {
+              line.material.dispose();
+            }
+          }
         }
       });
       group.remove(obj);
     }
   };
+
+  const formatDistanceMeters = (meters: number): string => {
+    return meters < 1 ? `${meters.toFixed(3)} m` : `${meters.toFixed(2)} m`;
+  };
+
+  const syncMeasureProjections = useCallback(() => {
+    if (
+      measureRenderItemsRef.current.length === 0 &&
+      !pendingRenderItemRef.current
+    ) {
+      return;
+    }
+    const camera = sceneRefs.current.camera;
+    const renderer = sceneRefs.current.renderer;
+    const targetGroup = sceneRefs.current.currentMeshGroup;
+    if (!camera || !renderer || !targetGroup) return;
+
+    const width = renderer.domElement.clientWidth || 1;
+    const height = renderer.domElement.clientHeight || 1;
+
+    targetGroup.updateMatrixWorld();
+    const matrix = targetGroup.matrixWorld;
+
+    const worldA = new THREE.Vector3();
+    const worldB = new THREE.Vector3();
+    const worldMid = new THREE.Vector3();
+
+    for (const item of measureRenderItemsRef.current) {
+      worldA.copy(item.localA).applyMatrix4(matrix);
+      worldB.copy(item.localB).applyMatrix4(matrix);
+
+      item.markerA.position.copy(worldA);
+      item.markerB.position.copy(worldB);
+      item.posAttr.setXYZ(0, worldA.x, worldA.y, worldA.z);
+      item.posAttr.setXYZ(1, worldB.x, worldB.y, worldB.z);
+      item.posAttr.needsUpdate = true;
+
+      const labelEl = measureLabelRefs.current.get(item.id);
+      if (labelEl) {
+        worldMid.copy(worldA).add(worldB).multiplyScalar(0.5).project(camera);
+        if (worldMid.z < -1 || worldMid.z > 1) {
+          labelEl.style.display = 'none';
+        } else {
+          const x = (worldMid.x * 0.5 + 0.5) * width;
+          const y = (-worldMid.y * 0.5 + 0.5) * height;
+          labelEl.style.display = 'flex';
+          labelEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -135%)`;
+        }
+      }
+    }
+
+    const pendingItem = pendingRenderItemRef.current;
+    const pendingEl = pendingLabelRef.current;
+    if (pendingItem) {
+      worldA.copy(pendingItem.localA).applyMatrix4(matrix);
+      pendingItem.marker.position.copy(worldA);
+      if (pendingEl) {
+        worldMid.copy(worldA).project(camera);
+        if (worldMid.z < -1 || worldMid.z > 1) {
+          pendingEl.style.display = 'none';
+        } else {
+          const x = (worldMid.x * 0.5 + 0.5) * width;
+          const y = (-worldMid.y * 0.5 + 0.5) * height;
+          pendingEl.style.display = 'flex';
+          pendingEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -140%)`;
+        }
+      }
+    }
+  }, []);
 
   // Build high-detail composite 3D models (3-12 parts, varied roughness/metalness)
   const buildCompositeModel = useCallback((type: BuiltinModelId, wireframeMode: boolean): THREE.Group => {
@@ -629,6 +754,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       dracoStatus: 'PROCEDURAL FALLBACK'
     });
 
+    normalizationFactorRef.current = 1;
     return group;
   }, []);
 
@@ -940,8 +1066,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       // 4. Normalización automática de escala para presentación equilibrada
       const maxDim = Math.max(size.x, size.y, size.z);
+      const normFactor = maxDim > 0 && isFinite(maxDim) ? targetScale / maxDim : 1;
+      normalizationFactorRef.current = normFactor;
       if (maxDim > 0 && isFinite(maxDim)) {
-        wrapper.scale.setScalar(targetScale / maxDim);
+        wrapper.scale.setScalar(normFactor);
       }
 
       // 5. Ajuste sobre el pedestal de inspección industrial
@@ -970,6 +1098,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           (isDraco ? 'DRACO v1.5.6 (GOOGLE CDN)' : 'GLTF / GLB (SIN DRACO)')
       });
 
+      pendingPointRef.current = null;
+      setPendingMeasurePoint(null);
       setUploadedModelName(fileName);
       setUploadError(null);
       setIsLoadingModel(false);
@@ -1002,7 +1132,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       setUploadError(null);
       soundEngine.playModelLoadSound();
 
-      // Resetear estado de explosión y rotación para el nuevo modelo
+      // Resetear estado de explosión, rotación y punto de medición pendiente para el nuevo modelo
+      pendingPointRef.current = null;
+      setPendingMeasurePoint(null);
       setIsExplodedView(false);
       setExplodeFactor(0);
       explodeFactorRef.current = 0;
@@ -1191,6 +1323,99 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     scene.add(guideLinesGroup);
     sceneRefs.current.guideLinesGroup = guideLinesGroup;
 
+    // Grupo dedicado para marcadores y segmentos de la herramienta MEDIR
+    const measureGroup = new THREE.Group();
+    scene.add(measureGroup);
+    sceneRefs.current.measureGroup = measureGroup;
+
+    // Raycaster sobre canvas para herramienta MEDIR sin interferir con OrbitControls
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let measureDownPos: { x: number; y: number; pointerId: number } | null = null;
+
+    const onCanvasPointerDown = (e: PointerEvent) => {
+      if (!isMeasureModeRef.current || e.button !== 0) {
+        measureDownPos = null;
+        return;
+      }
+      measureDownPos = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+    };
+
+    const onCanvasPointerUp = (e: PointerEvent) => {
+      if (!isMeasureModeRef.current || !measureDownPos || e.pointerId !== measureDownPos.pointerId) {
+        return;
+      }
+      const distPx = Math.hypot(e.clientX - measureDownPos.x, e.clientY - measureDownPos.y);
+      measureDownPos = null;
+
+      // Clic sin arrastre (< 4 px); movimientos mayores corresponden a OrbitControls
+      if (distPx >= 4) return;
+
+      const targetGroup = sceneRefs.current.currentMeshGroup;
+      if (!targetGroup) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      targetGroup.updateMatrixWorld(true);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster
+        .intersectObject(targetGroup, true)
+        .filter((hit) => (hit.object as THREE.Mesh).isMesh);
+
+      if (hits.length === 0) return;
+
+      const worldHit = hits[0].point.clone();
+      const localHit = targetGroup.worldToLocal(worldHit.clone());
+
+      const pending = pendingPointRef.current;
+      if (!pending || pending.modelKey !== activeModelKeyRef.current) {
+        pendingPointRef.current = {
+          localPoint: localHit,
+          modelKey: activeModelKeyRef.current
+        };
+        setPendingMeasurePoint({ x: localHit.x, y: localHit.y, z: localHit.z });
+        soundEngine.playClickSound();
+        return;
+      }
+
+      const worldA = pending.localPoint.clone().applyMatrix4(targetGroup.matrixWorld);
+      const sceneDistance = worldA.distanceTo(worldHit);
+      const normFactor = normalizationFactorRef.current > 0 ? normalizationFactorRef.current : 1;
+      const distanceMeters = sceneDistance / normFactor;
+
+      const record: MeasurementRecord = {
+        id: `meas-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        modelKey: activeModelKeyRef.current,
+        modelName: activeModelDisplayNameRef.current,
+        distanceMeters,
+        sceneDistance,
+        normalizationFactor: normFactor,
+        pointA: {
+          x: pending.localPoint.x,
+          y: pending.localPoint.y,
+          z: pending.localPoint.z
+        },
+        pointB: {
+          x: localHit.x,
+          y: localHit.y,
+          z: localHit.z
+        },
+        createdAt: new Date().toISOString()
+      };
+
+      pendingPointRef.current = null;
+      setPendingMeasurePoint(null);
+      addMeasurementRef.current(record);
+      soundEngine.playPillarSwitchSound();
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+    renderer.domElement.addEventListener('pointerup', onCanvasPointerUp);
+
     // Cargar inmediatamente el modelo inicial manual hecho en Blender
     loadBlenderGlbModel(activeModelId, isWireframe);
 
@@ -1253,6 +1478,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       }
 
       controls.update();
+      syncMeasureProjections();
       renderer.render(scene, camera);
 
       const renderCalls = renderer.info.render.calls;
@@ -1329,7 +1555,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       stopLoop();
       intersectionObserver.disconnect();
       resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onCanvasPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+
+      if (sceneRefs.current.measureGroup) {
+        disposeGroup(sceneRefs.current.measureGroup);
+      }
+      measureRenderItemsRef.current = [];
+      pendingRenderItemRef.current = null;
 
       if (sceneRefs.current.currentMeshGroup) {
         disposeGroup(sceneRefs.current.currentMeshGroup);
@@ -1351,7 +1585,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [loadBlenderGlbModel, applyExplosion]);
+  }, [loadBlenderGlbModel, applyExplosion, syncMeasureProjections]);
 
   // Mantener refs sincronizadas con el estado reactivo
   useEffect(() => {
@@ -1359,9 +1593,107 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   }, [autoRotate]);
 
   useEffect(() => {
+    isMeasureModeRef.current = isMeasureMode;
+  }, [isMeasureMode]);
+
+  useEffect(() => {
     showGuideLinesRef.current = showGuideLines;
     applyExplosion(explodeFactorRef.current);
   }, [showGuideLines, applyExplosion]);
+
+  // Cancelar medición pendiente o salir de modo MEDIR con tecla Esc
+  useEffect(() => {
+    const handleMeasureEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+
+      if (pendingPointRef.current) {
+        e.stopPropagation();
+        pendingPointRef.current = null;
+        setPendingMeasurePoint(null);
+        soundEngine.playClickSound();
+      } else if (isMeasureModeRef.current) {
+        e.stopPropagation();
+        isMeasureModeRef.current = false;
+        setIsMeasureMode(false);
+        soundEngine.playClickSound();
+      }
+    };
+    window.addEventListener('keydown', handleMeasureEsc, true);
+    return () => window.removeEventListener('keydown', handleMeasureEsc, true);
+  }, []);
+
+  // Reconstruir marcadores 3D y líneas de medición del modelo activo
+  useEffect(() => {
+    const measureGroup = sceneRefs.current.measureGroup;
+    if (!measureGroup) return;
+
+    disposeGroup(measureGroup);
+    measureRenderItemsRef.current = [];
+    pendingRenderItemRef.current = null;
+
+    for (const item of visibleMeasurements) {
+      const localA = new THREE.Vector3(item.pointA.x, item.pointA.y, item.pointA.z);
+      const localB = new THREE.Vector3(item.pointB.x, item.pointB.y, item.pointB.z);
+
+      const sphereGeoA = new THREE.SphereGeometry(0.036, 14, 14);
+      const sphereGeoB = new THREE.SphereGeometry(0.036, 14, 14);
+      const markerMatA = new THREE.MeshBasicMaterial({ color: 0xf57e00, depthTest: false });
+      const markerMatB = new THREE.MeshBasicMaterial({ color: 0xf57e00, depthTest: false });
+      const markerA = new THREE.Mesh(sphereGeoA, markerMatA);
+      const markerB = new THREE.Mesh(sphereGeoB, markerMatB);
+      markerA.renderOrder = 999;
+      markerB.renderOrder = 999;
+
+      const positions = new Float32Array([
+        localA.x,
+        localA.y,
+        localA.z,
+        localB.x,
+        localB.y,
+        localB.z
+      ]);
+      const lineGeo = new THREE.BufferGeometry();
+      const posAttr = new THREE.BufferAttribute(positions, 3);
+      lineGeo.setAttribute('position', posAttr);
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0x99eeff,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.95
+      });
+      const line = new THREE.Line(lineGeo, lineMat);
+      line.renderOrder = 998;
+      line.frustumCulled = false;
+
+      measureGroup.add(line, markerA, markerB);
+      measureRenderItemsRef.current.push({
+        id: item.id,
+        localA,
+        localB,
+        markerA,
+        markerB,
+        line,
+        posAttr
+      });
+    }
+
+    if (pendingMeasurePoint) {
+      const localA = new THREE.Vector3(
+        pendingMeasurePoint.x,
+        pendingMeasurePoint.y,
+        pendingMeasurePoint.z
+      );
+      const pendingGeo = new THREE.SphereGeometry(0.042, 16, 16);
+      const pendingMat = new THREE.MeshBasicMaterial({ color: 0xf57e00, depthTest: false });
+      const marker = new THREE.Mesh(pendingGeo, pendingMat);
+      marker.renderOrder = 999;
+      measureGroup.add(marker);
+      pendingRenderItemRef.current = { localA, marker };
+    }
+
+    syncMeasureProjections();
+  }, [visibleMeasurements, pendingMeasurePoint, activeModelKey, isLoadingModel, syncMeasureProjections]);
 
   // Manejadores para la Vista Explosionada
   const handleExplodeSliderChange = (newFactor: number) => {
@@ -1538,6 +1870,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
   // Load Model with DRACOLoader Google CDN standard
   const handleLoadFile = useCallback(async (file: File) => {
+    pendingPointRef.current = null;
+    setPendingMeasurePoint(null);
     setIsLoadingModel(true);
     setUploadError(null);
     setAutoRotate(false);
@@ -1669,8 +2003,49 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           const file = e.dataTransfer.files?.[0];
           if (file) handleLoadFile(file);
         }}
-        className="relative flex-1 w-full h-full min-h-[460px] cursor-grab active:cursor-grabbing select-none"
+        className={`relative flex-1 w-full h-full min-h-[460px] select-none ${
+          isMeasureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+        }`}
       >
+        {/* Projected HTML Measurement Labels (Updated via DOM refs, zero setState per frame) */}
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+          {visibleMeasurements.map((m) => (
+            <div
+              key={m.id}
+              ref={(el) => {
+                if (el) {
+                  measureLabelRefs.current.set(m.id, el);
+                } else {
+                  measureLabelRefs.current.delete(m.id);
+                }
+              }}
+              style={{ display: 'none', left: 0, top: 0 }}
+              className="absolute items-center gap-1.5 px-2 py-0.5 rounded bg-[#0e1b24]/92 border border-[#99EEFF]/80 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold shadow-[0_0_12px_rgba(14,27,36,0.9)] whitespace-nowrap"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] shrink-0" />
+              <span>{formatDistanceMeters(m.distanceMeters)}</span>
+            </div>
+          ))}
+          {pendingMeasurePoint && (
+            <div
+              ref={pendingLabelRef}
+              style={{ display: 'none', left: 0, top: 0 }}
+              className="absolute items-center gap-1 px-2 py-0.5 rounded bg-[#F57E00] text-black font-mono-telemetry text-[10px] font-bold shadow-lg whitespace-nowrap"
+            >
+              <span>P1</span>
+            </div>
+          )}
+        </div>
+
+        {/* Active Measure Tool Tactical Hint */}
+        {isMeasureMode && (
+          <div className="pointer-events-none absolute top-4 right-4 z-20 px-3 py-1.5 rounded bg-[#0e1b24]/90 backdrop-blur-md border border-[#F57E00]/60 text-[11px] font-mono-telemetry text-slate-200 flex items-center gap-2 shadow-lg">
+            <Ruler className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
+            <span>
+              {pendingMeasurePoint ? t.inspectionBay.measureHintP2 : t.inspectionBay.measureHintP1}
+            </span>
+          </div>
+        )}
         {/* Drag & Drop Overlay */}
         {isDragging && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/90 backdrop-blur-md border-2 border-dashed border-[#F57E00] pointer-events-none">
@@ -1876,6 +2251,59 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             <RefreshCw className="w-3.5 h-3.5 text-[#99EEFF]" />
             <span>{language === 'es' ? 'CENTRAR' : 'RESET'}</span>
           </button>
+
+          {/* MEDIR Toggle Button */}
+          <button
+            onClick={() => {
+              soundEngine.playClickSound();
+              const next = !isMeasureMode;
+              isMeasureModeRef.current = next;
+              setIsMeasureMode(next);
+              if (!next) {
+                pendingPointRef.current = null;
+                setPendingMeasurePoint(null);
+              }
+            }}
+            className={`px-3 py-1.5 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
+              isMeasureMode
+                ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
+                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+            }`}
+            title={
+              language === 'es'
+                ? 'Medir distancias reales sobre el modelo 3D (Esc cancela)'
+                : 'Measure real distances on the 3D model (Esc cancels)'
+            }
+          >
+            <Ruler className="w-3.5 h-3.5" />
+            <span>
+              {t.inspectionBay.measureTool} [{isMeasureMode ? 'ON' : 'OFF'}]
+            </span>
+          </button>
+
+          {/* Clear Measurements Button */}
+          {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
+            <button
+              onClick={() => {
+                soundEngine.playClickSound();
+                pendingPointRef.current = null;
+                setPendingMeasurePoint(null);
+                clearMeasurements(activeModelKey);
+              }}
+              className="px-3 py-1.5 rounded bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-400/50 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors cursor-pointer"
+              title={
+                language === 'es'
+                  ? 'Borrar todas las mediciones del modelo actual'
+                  : 'Clear all measurements for current model'
+              }
+            >
+              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+              <span>
+                {t.inspectionBay.measureClear}
+                {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
+              </span>
+            </button>
+          )}
 
           {/* Exposure slider */}
           <div className="flex items-center gap-2 text-slate-300 font-mono-telemetry text-[11px] bg-[#244156]/60 px-2.5 py-1 rounded border border-[#99EEFF]/20">

@@ -76,6 +76,10 @@ export interface Translations {
     explosionDistance: string;
     guideLines: string;
     autoExplode: string;
+    measureTool: string;
+    measureClear: string;
+    measureHintP1: string;
+    measureHintP2: string;
     blenderTutorial: string;
     tutorialTitle: string;
     closeTutorial: string;
@@ -313,6 +317,10 @@ export const translationsMap: Record<Language, Translations> = {
       explosionDistance: 'Despiece / Distancia',
       guideLines: 'Líneas Guía CAD',
       autoExplode: 'Auto-Ciclo',
+      measureTool: 'MEDIR',
+      measureClear: 'BORRAR MEDICIONES',
+      measureHintP1: 'MEDIR: Clic sobre el modelo para punto inicial · Esc cancela',
+      measureHintP2: 'P1 fijado · Clic para cerrar segmento · Esc cancela',
       blenderTutorial: 'Tutorial Blender GLB',
       tutorialTitle: 'Guía de Ingeniería: Cómo Crear Vistas Explosionadas en Blender para GLB',
       closeTutorial: 'Cerrar Guía Técnica',
@@ -440,7 +448,7 @@ export const translationsMap: Record<Language, Translations> = {
       location: '// HUMACAO, PUERTO RICO',
       role: '3D Artist & Visual Developer · Props, ArchViz & Retro-Industrial',
       manifestoBadge: '// MANIFIESTO PROFESIONAL Y PROPUESTA DE VALOR',
-      manifestoText: '"Soy Luis Casanova, y resuelvo el riesgo financiero de contratar talento 3D a ciegas por falta de optimización o escala irreal en proyectos de ArchViz, creando un visor de inspección donde los estudios pueden auditar la escala real, los materiales y el rendimiento en tiempo real."',
+      manifestoText: '"Soy Luis Casanova, y mediante SGX System y Showcase, y resuelvo la falta de inspección e optimización de objetos tridimensionales a través de un visor de auditoría."',
       connectivityBadge: '// RED DE CONECTIVIDAD & PORTAFOLIO EN VIVO',
       connectivitySub: 'ENLACES RETRO-ILUMINADOS',
       artstationSub: 'Galería de Props 3D & ArchViz',
@@ -544,6 +552,10 @@ export const translationsMap: Record<Language, Translations> = {
       explosionDistance: 'Disassembly Distance',
       guideLines: 'CAD Guide Lines',
       autoExplode: 'Auto-Cycle',
+      measureTool: 'MEASURE',
+      measureClear: 'CLEAR MEASUREMENTS',
+      measureHintP1: 'MEASURE: Click model for start point · Esc cancels',
+      measureHintP2: 'P1 set · Click model to close segment · Esc cancels',
       blenderTutorial: 'Blender GLB Tutorial',
       tutorialTitle: 'Engineering Guide: Creating Exploded Views in Blender for GLB',
       closeTutorial: 'Close Technical Guide',
@@ -671,7 +683,7 @@ export const translationsMap: Record<Language, Translations> = {
       location: '// HUMACAO, PUERTO RICO',
       role: '3D Artist & Visual Developer · Props, ArchViz & Retro-Industrial',
       manifestoBadge: '// PROFESSIONAL MANIFESTO & VALUE PROPOSITION',
-      manifestoText: '"I am Luis Casanova, and I resolve the financial risk of hiring 3D talent blindly due to lack of optimization or unrealistic scale in ArchViz projects, creating an inspection viewer where studios can audit real scale, materials, and real-time performance."',
+      manifestoText: '"I am Luis Casanova, and through SGX System and Showcase, I address the lack of inspection and optimization for three-dimensional objects by providing an auditing viewer."',
       connectivityBadge: '// CONNECTIVITY NETWORK & LIVE PORTFOLIO',
       connectivitySub: 'RETRO-ILLUMINATED LINKS',
       artstationSub: '3D Props & ArchViz Gallery',

@@ -13,6 +13,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { soundEngine } from './services/sound-effects';
 import { LanguageProvider } from './context/LanguageContext';
+import { InspectionDataProvider } from './context/InspectionDataContext';
 import { IguanaVoidCanvas } from './components/IguanaVoidCanvas';
 import { IguanaPortfolioMatrix } from './components/IguanaPortfolioMatrix';
 import { IguanaGlassHUD } from './components/IguanaGlassHUD';
@@ -102,7 +103,9 @@ function AppContent() {
 export default function App() {
   return (
     <LanguageProvider>
-      <AppContent />
+      <InspectionDataProvider>
+        <AppContent />
+      </InspectionDataProvider>
     </LanguageProvider>
   );
 }
