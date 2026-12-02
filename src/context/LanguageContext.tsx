@@ -448,7 +448,7 @@ export const translationsMap: Record<Language, Translations> = {
       location: '// HUMACAO, PUERTO RICO',
       role: '3D Artist & Visual Developer · Props, ArchViz & Retro-Industrial',
       manifestoBadge: '// MANIFIESTO PROFESIONAL Y PROPUESTA DE VALOR',
-      manifestoText: '"Soy Luis Casanova, y mediante SGX System y Showcase, y resuelvo la falta de inspección e optimización de objetos tridimensionales a través de un visor de auditoría."',
+      manifestoText: '"Soy Luis Casanova, y resuelvo la falta de inspección e optimización de objetos tridimensionales a través de un visor de auditoría mediante SGX System y Showcase."',
       connectivityBadge: '// RED DE CONECTIVIDAD & PORTAFOLIO EN VIVO',
       connectivitySub: 'ENLACES RETRO-ILUMINADOS',
       artstationSub: 'Galería de Props 3D & ArchViz',
