@@ -14,10 +14,12 @@ import {
   Eye,
   Maximize2,
   Minimize2,
-  Globe
+  Globe,
+  Briefcase
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
+import { useInspectionData } from '../context/InspectionDataContext';
 import logoCompact from '../assets/images/iguananetconcept-removebg-preview2.png';
 
 interface IguanaGlassHUDProps {
@@ -36,6 +38,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
   onOpenGatekeeper
 }) => {
   const { language, setLanguage, t } = useLanguage();
+  const { isBriefModalOpen, setIsBriefModalOpen } = useInspectionData();
 
   const scrollTo = (id: string) => {
     soundEngine.playClickSound();
@@ -142,13 +145,32 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             </button>
           </div>
 
+          {/* Client Brief Mode Button (HUD button only, no keyboard shortcut) */}
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClickSound();
+              setIsBriefModalOpen(true);
+              scrollTo('inspection-bay');
+            }}
+            className={`flex items-center gap-1.5 px-3 py-2 border rounded text-xs font-mono-telemetry font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              isBriefModalOpen
+                ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                : 'bg-[#162937]/90 hover:bg-[#244156] border-[#99EEFF]/35 text-[#99EEFF]'
+            }`}
+            title={t.hud.briefTooltip}
+          >
+            <Briefcase className="w-3.5 h-3.5" />
+            <span>{t.hud.briefBtn}</span>
+          </button>
+
           {/* Re-open Gatekeeper Intro */}
           <button
             onClick={() => {
               soundEngine.playClickSound();
               onOpenGatekeeper();
             }}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded text-xs font-mono-telemetry text-slate-200 transition-colors"
+            className="hidden sm:flex items-center gap-1.5 px-3 py-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded text-xs font-mono-telemetry text-slate-200 whitespace-nowrap shrink-0 transition-colors"
             title={t.hud.introGateTooltip}
           >
             <Terminal className="w-3.5 h-3.5 text-[#99EEFF]" />

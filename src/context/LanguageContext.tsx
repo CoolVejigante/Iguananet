@@ -49,6 +49,8 @@ export interface Translations {
     stageTooltipExit: string;
     stageTooltipEnter: string;
     langToggleTooltip: string;
+    briefBtn: string;
+    briefTooltip: string;
   };
   // Inspection Bay (3D WebGL Viewer)
   inspectionBay: {
@@ -88,6 +90,81 @@ export interface Translations {
     triangles: string;
     drawCalls: string;
     dracoStatus: string;
+    auditTitle: string;
+    auditProfileLabel: string;
+    auditVerdictLabel: string;
+    auditPass: string;
+    auditWarn: string;
+    auditFail: string;
+    auditUnknown: string;
+    auditWeight: string;
+    auditMaxTex: string;
+    auditGltfValidator: string;
+    validatorTitle: string;
+    validatorBtn: string;
+    validatorRunning: string;
+    validatorNotApplicable: string;
+    validatorPending: string;
+    validatorErrors: string;
+    validatorWarnings: string;
+    validatorInfos: string;
+    validatorSeverityError: string;
+    validatorSeverityWarning: string;
+    validatorSeverityInfo: string;
+    validatorSeverityHint: string;
+    validatorShowMessages: string;
+    validatorHideMessages: string;
+    validatorNoMessages: string;
+    validatorTruncated: string;
+    reportBtn: string;
+    reportTitle: string;
+    reportSubtitle: string;
+    reportAsset: string;
+    reportDate: string;
+    reportProfile: string;
+    reportDimensions: string;
+    reportAvgFps: string;
+    reportSnapshot: string;
+    reportAuditTable: string;
+    reportValidatorSummary: string;
+    reportMeasurements: string;
+    reportExportJson: string;
+    reportPrintPdf: string;
+    reportCopyLink: string;
+    reportCopiedLink: string;
+    reportClose: string;
+    reportCriterion: string;
+    reportMeasured: string;
+    reportBudget: string;
+    reportStatus: string;
+    reportGlobalVerdict: string;
+    reportShareUrl: string;
+    reportDistance: string;
+    reportSegment: string;
+    briefBtn: string;
+    briefModalTitle: string;
+    briefModalSubtitle: string;
+    briefFictionalNotice: string;
+    briefScenarioListLabel: string;
+    briefAssetSelectorLabel: string;
+    briefUploadedAssetOption: string;
+    briefSuggestedAsset: string;
+    briefUsageNoteLabel: string;
+    briefBudgetLimitsLabel: string;
+    briefVerdictCompliant: string;
+    briefVerdictNonCompliant: string;
+    briefVerdictPending: string;
+    briefVerdictWithWarnings: string;
+    briefCausesTitle: string;
+    briefArtistFixTitle: string;
+    briefNoIssuesMsg: string;
+    briefPendingMsg: string;
+    briefRunGltfValidate: string;
+    briefShareCardTitle: string;
+    briefCopySummary: string;
+    briefCopiedSummary: string;
+    briefOpenInReport: string;
+    briefReportSectionTitle: string;
     currentAsset: string;
     activeBadge: string;
     dragDropPrompt: string;
@@ -290,7 +367,9 @@ export const translationsMap: Record<Language, Translations> = {
       audioTooltipOff: 'Reanudar Audio [M]',
       stageTooltipExit: 'Salir de Modo Escenario [F]',
       stageTooltipEnter: 'Modo Escenario Completo [F]',
-      langToggleTooltip: 'Alternar idioma (ES / EN)'
+      langToggleTooltip: 'Alternar idioma (ES / EN)',
+      briefBtn: 'BRIEF',
+      briefTooltip: 'Abrir Modo Brief del Cliente (Escenarios Ficticios)'
     },
     inspectionBay: {
       badge: '// VISOR 3D WEBGL DE ALTA FIDELIDAD',
@@ -329,6 +408,81 @@ export const translationsMap: Record<Language, Translations> = {
       triangles: 'TRIÁNGULOS',
       drawCalls: 'LLAMADAS DRAW',
       dracoStatus: 'ESTADO DRACO',
+      auditTitle: 'AUDITORÍA KHRONOS 3D',
+      auditProfileLabel: 'PERFIL:',
+      auditVerdictLabel: 'VEREDICTO:',
+      auditPass: 'PASA',
+      auditWarn: 'REVISAR',
+      auditFail: 'FALLA',
+      auditUnknown: 'N/D',
+      auditWeight: 'Peso GLB',
+      auditMaxTex: 'Textura máx.',
+      auditGltfValidator: 'Validador glTF',
+      validatorTitle: 'VALIDADOR KHRONOS',
+      validatorBtn: 'VALIDAR',
+      validatorRunning: 'Validando...',
+      validatorNotApplicable: 'No aplica',
+      validatorPending: 'Pendiente',
+      validatorErrors: 'err',
+      validatorWarnings: 'adv',
+      validatorInfos: 'info',
+      validatorSeverityError: 'ERROR',
+      validatorSeverityWarning: 'ADVERTENCIA',
+      validatorSeverityInfo: 'INFO',
+      validatorSeverityHint: 'SUGERENCIA',
+      validatorShowMessages: 'Ver mensajes',
+      validatorHideMessages: 'Ocultar mensajes',
+      validatorNoMessages: 'Sin observaciones en el archivo glTF.',
+      validatorTruncated: 'Salida truncada por límite de mensajes.',
+      reportBtn: 'INFORME',
+      reportTitle: 'INFORME DE AUDITORÍA TÉCNICA 3D',
+      reportSubtitle: 'Evaluación Khronos 3D Commerce & Validación de Activo',
+      reportAsset: 'Activo',
+      reportDate: 'Fecha de emisión',
+      reportProfile: 'Perfil de presupuesto',
+      reportDimensions: 'Dimensiones reales (m)',
+      reportAvgFps: 'FPS promedio medido',
+      reportSnapshot: 'Captura del visor',
+      reportAuditTable: 'Tabla de cumplimiento Khronos 3D Commerce',
+      reportValidatorSummary: 'Resumen del validador oficial glTF',
+      reportMeasurements: 'Mediciones espaciales (MEDIR)',
+      reportExportJson: 'EXPORTAR JSON',
+      reportPrintPdf: 'IMPRIMIR / PDF',
+      reportCopyLink: 'COPIAR ENLACE',
+      reportCopiedLink: 'ENLACE COPIADO',
+      reportClose: 'CERRAR',
+      reportCriterion: 'Criterio',
+      reportMeasured: 'Medido',
+      reportBudget: 'Límite / Objetivo',
+      reportStatus: 'Estado',
+      reportGlobalVerdict: 'Veredicto global',
+      reportShareUrl: 'Enlace compartible',
+      reportDistance: 'Distancia real',
+      reportSegment: 'Segmento',
+      briefBtn: 'BRIEF',
+      briefModalTitle: 'MODO BRIEF DEL CLIENTE',
+      briefModalSubtitle: 'Evalúa un activo real del visor frente a requisitos simulados de producción',
+      briefFictionalNotice: 'SIMULACIÓN FICTICIA: Estos escenarios son casos hipotéticos de demostración; no representan clientes ni contratos reales.',
+      briefScenarioListLabel: '1. Elegir escenario ficticio',
+      briefAssetSelectorLabel: '2. Activo del catálogo a evaluar',
+      briefUploadedAssetOption: 'Archivo subido:',
+      briefSuggestedAsset: 'Sugerido',
+      briefUsageNoteLabel: 'Nota de uso',
+      briefBudgetLimitsLabel: 'Presupuesto del brief',
+      briefVerdictCompliant: 'CUMPLE',
+      briefVerdictNonCompliant: 'NO CUMPLE',
+      briefVerdictPending: 'PENDIENTE (—)',
+      briefVerdictWithWarnings: 'CUMPLE CON OBSERVACIONES',
+      briefCausesTitle: 'Causas detectadas',
+      briefArtistFixTitle: 'Qué cambiaría un artista 3D para cumplir',
+      briefNoIssuesMsg: 'Todas las métricas medidas cumplen dentro del presupuesto de este brief.',
+      briefPendingMsg: 'Hay métricas aún sin medir o validar (mostradas como —). Ejecuta la validación o aguarda al primer frame.',
+      briefRunGltfValidate: 'VALIDAR GLTF AHORA',
+      briefShareCardTitle: 'Tarjeta de resultado compartible',
+      briefCopySummary: 'COPIAR TARJETA',
+      briefCopiedSummary: 'TARJETA COPIADA',
+      briefOpenInReport: 'ABRIR EN INFORME (PDF / JSON)',
+      briefReportSectionTitle: 'Evaluación de Brief del Cliente (Escenario Ficticio)',
       currentAsset: 'ASSET EN INSPECCIÓN:',
       activeBadge: 'ACTIVO',
       dragDropPrompt: 'Arrastra tu archivo .GLB, .GLTF o .OBJ aquí',
@@ -525,7 +679,9 @@ export const translationsMap: Record<Language, Translations> = {
       audioTooltipOff: 'Unmute Audio [M]',
       stageTooltipExit: 'Exit Stage Mode [F]',
       stageTooltipEnter: 'Fullscreen Stage Mode [F]',
-      langToggleTooltip: 'Toggle language (ES / EN)'
+      langToggleTooltip: 'Toggle language (ES / EN)',
+      briefBtn: 'BRIEF',
+      briefTooltip: 'Open Client Brief Mode (Fictional Scenarios)'
     },
     inspectionBay: {
       badge: '// HIGH-FIDELITY WEBGL 3D VIEWER',
@@ -564,6 +720,81 @@ export const translationsMap: Record<Language, Translations> = {
       triangles: 'TRIANGLES',
       drawCalls: 'DRAW CALLS',
       dracoStatus: 'DRACO STATUS',
+      auditTitle: 'KHRONOS 3D AUDIT',
+      auditProfileLabel: 'PROFILE:',
+      auditVerdictLabel: 'VERDICT:',
+      auditPass: 'PASS',
+      auditWarn: 'WARN',
+      auditFail: 'FAIL',
+      auditUnknown: 'N/A',
+      auditWeight: 'File Size',
+      auditMaxTex: 'Max Texture',
+      auditGltfValidator: 'glTF Validator',
+      validatorTitle: 'KHRONOS VALIDATOR',
+      validatorBtn: 'VALIDATE',
+      validatorRunning: 'Validating...',
+      validatorNotApplicable: 'Not applicable',
+      validatorPending: 'Pending',
+      validatorErrors: 'err',
+      validatorWarnings: 'warn',
+      validatorInfos: 'info',
+      validatorSeverityError: 'ERROR',
+      validatorSeverityWarning: 'WARNING',
+      validatorSeverityInfo: 'INFO',
+      validatorSeverityHint: 'HINT',
+      validatorShowMessages: 'Show messages',
+      validatorHideMessages: 'Hide messages',
+      validatorNoMessages: 'No validator messages reported.',
+      validatorTruncated: 'Output truncated at message limit.',
+      reportBtn: 'REPORT',
+      reportTitle: '3D TECHNICAL AUDIT REPORT',
+      reportSubtitle: 'Khronos 3D Commerce Budget & Asset Validation',
+      reportAsset: 'Asset',
+      reportDate: 'Issued at',
+      reportProfile: 'Budget Profile',
+      reportDimensions: 'Real Dimensions (m)',
+      reportAvgFps: 'Measured Avg FPS',
+      reportSnapshot: 'Viewport Capture',
+      reportAuditTable: 'Khronos 3D Commerce Compliance Table',
+      reportValidatorSummary: 'Official glTF Validator Summary',
+      reportMeasurements: 'Spatial Measurements (MEASURE)',
+      reportExportJson: 'EXPORT JSON',
+      reportPrintPdf: 'PRINT / PDF',
+      reportCopyLink: 'COPY LINK',
+      reportCopiedLink: 'LINK COPIED',
+      reportClose: 'CLOSE',
+      reportCriterion: 'Criterion',
+      reportMeasured: 'Measured',
+      reportBudget: 'Limit / Target',
+      reportStatus: 'Status',
+      reportGlobalVerdict: 'Global Verdict',
+      reportShareUrl: 'Shareable Link',
+      reportDistance: 'Real Distance',
+      reportSegment: 'Segment',
+      briefBtn: 'BRIEF',
+      briefModalTitle: 'CLIENT BRIEF MODE',
+      briefModalSubtitle: 'Evaluate a live viewport asset against simulated production budgets',
+      briefFictionalNotice: 'FICTIONAL SIMULATION: These scenarios are hypothetical demo cases; they do not represent real clients or engagements.',
+      briefScenarioListLabel: '1. Choose a fictional scenario',
+      briefAssetSelectorLabel: '2. Catalog asset to evaluate',
+      briefUploadedAssetOption: 'Uploaded file:',
+      briefSuggestedAsset: 'Suggested',
+      briefUsageNoteLabel: 'Usage note',
+      briefBudgetLimitsLabel: 'Brief budget limits',
+      briefVerdictCompliant: 'COMPLIES',
+      briefVerdictNonCompliant: 'DOES NOT COMPLY',
+      briefVerdictPending: 'PENDING (—)',
+      briefVerdictWithWarnings: 'COMPLIES WITH ADVISORIES',
+      briefCausesTitle: 'Detected causes',
+      briefArtistFixTitle: 'What a 3D artist would change to comply',
+      briefNoIssuesMsg: 'All measured metrics satisfy this fictional brief budget.',
+      briefPendingMsg: 'Some metrics remain unmeasured (shown as —). Run validation or wait for first rendered frame.',
+      briefRunGltfValidate: 'RUN GLTF VALIDATION',
+      briefShareCardTitle: 'Shareable Verdict Card',
+      briefCopySummary: 'COPY CARD',
+      briefCopiedSummary: 'CARD COPIED',
+      briefOpenInReport: 'OPEN IN REPORT (PDF / JSON)',
+      briefReportSectionTitle: 'Client Brief Evaluation (Fictional Scenario)',
       currentAsset: 'ACTIVE ASSET:',
       activeBadge: 'ACTIVE',
       dragDropPrompt: 'Drag & drop your .GLB, .GLTF, or .OBJ file here',
@@ -740,6 +971,11 @@ const STORAGE_KEY = 'iguananet_site_language';
 export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<Language>(() => {
     if (typeof window !== 'undefined') {
+      const urlLang = new URLSearchParams(window.location.search).get('lang');
+      if (urlLang === 'es' || urlLang === 'en') {
+        localStorage.setItem(STORAGE_KEY, urlLang);
+        return urlLang;
+      }
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved === 'es' || saved === 'en') {
         return saved;
@@ -748,10 +984,22 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
     return 'es';
   });
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('lang') !== language) {
+      url.searchParams.set('lang', language);
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, [language]);
+
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
     if (typeof window !== 'undefined') {
       localStorage.setItem(STORAGE_KEY, lang);
+      const url = new URL(window.location.href);
+      url.searchParams.set('lang', lang);
+      window.history.replaceState(null, '', url.toString());
     }
   };
 

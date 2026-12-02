@@ -45,11 +45,43 @@ import {
   ExternalLink,
   Split,
   Ruler,
-  Trash2
+  Trash2,
+  FileCheck2,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Briefcase
 } from 'lucide-react';
+import type { GltfIssueSeverity, GltfValidationReport } from 'gltf-validator';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
-import { useInspectionData, MeasurementRecord } from '../context/InspectionDataContext';
+import {
+  useInspectionData,
+  MeasurementRecord,
+  GltfValidationSummary
+} from '../context/InspectionDataContext';
+import {
+  AUDIT_PROFILES,
+  AUDIT_PROFILE_LIST,
+  AuditProfileId,
+  BYTES_PER_MB,
+  DEFAULT_AUDIT_PROFILE_ID,
+  isAuditProfileId
+} from '../audit/profiles';
+import {
+  AuditCriterionStatus,
+  AuditGlobalVerdict,
+  evaluate
+} from '../audit/evaluate';
+import { validateGlbBytes, hasExternalGltfResources } from '../audit/validateGltf';
+import {
+  CLIENT_BRIEFS_BY_ID,
+  ClientBriefId,
+  evaluateClientBrief
+} from '../briefs';
+import { StatusChip, StatusChipTone } from './StatusChip';
+import { AuditReportModal, AuditReportData } from './AuditReportModal';
+import { ClientBriefModal, CatalogModelChoice } from './ClientBriefModal';
 
 export type BuiltinModelId =
   | 'TERMINAL'
@@ -60,6 +92,19 @@ export type BuiltinModelId =
   | 'GARITA'
   | 'ATM'
   | 'ROBOT';
+
+export const isBuiltinModelId = (value: string | null | undefined): value is BuiltinModelId => {
+  return (
+    value === 'TERMINAL' ||
+    value === 'DRONE' ||
+    value === 'ARCHVIZ' ||
+    value === 'FUSION_CORE' ||
+    value === 'MICROWAVE' ||
+    value === 'GARITA' ||
+    value === 'ATM' ||
+    value === 'ROBOT'
+  );
+};
 
 export const NON_INSPECTABLE_MODELS: BuiltinModelId[] = [];
 
@@ -199,12 +244,52 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   onModelChange
 }) => {
   const { t, language } = useLanguage();
-  const { measurements, addMeasurement, clearMeasurements } = useInspectionData();
+  const {
+    measurements,
+    addMeasurement,
+    clearMeasurements,
+    setAuditSnapshot,
+    isBriefModalOpen,
+    setIsBriefModalOpen,
+    selectedBriefId,
+    setSelectedBriefId
+  } = useInspectionData();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevInitialModelPropRef = useRef<BuiltinModelId>(initialModel);
+  const loadSeqRef = useRef<number>(0);
+  const validationSeqRef = useRef<number>(0);
+  const latestAssetBufferRef = useRef<{
+    buffer: ArrayBuffer | null;
+    fileName: string;
+    kind: 'glb' | 'gltf-embedded' | 'gltf-external' | 'obj' | 'stl' | 'procedural';
+  } | null>(null);
 
-  const [activeModelId, setActiveModelId] = useState<BuiltinModelId>(initialModel);
+  const [auditProfileId, setAuditProfileId] = useState<AuditProfileId>(() => {
+    if (typeof window === 'undefined') return DEFAULT_AUDIT_PROFILE_ID;
+    const param = new URLSearchParams(window.location.search).get('profile');
+    return isAuditProfileId(param) ? param : DEFAULT_AUDIT_PROFILE_ID;
+  });
+
+  const [validationState, setValidationState] = useState<{
+    status: 'idle' | 'validating' | 'ready' | 'not_applicable' | 'error';
+    report: GltfValidationReport | null;
+    errorMessage: string | null;
+  }>({
+    status: 'idle',
+    report: null,
+    errorMessage: null
+  });
+  const [isValidatorDropdownOpen, setIsValidatorDropdownOpen] = useState<boolean>(false);
+  const [activeReport, setActiveReport] = useState<AuditReportData | null>(null);
+
+  const [activeModelId, setActiveModelId] = useState<BuiltinModelId>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('model');
+      if (isBuiltinModelId(param)) return param;
+    }
+    return initialModel;
+  });
   const [isWireframe, setIsWireframe] = useState<boolean>(false);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
   const [exposure, setExposure] = useState<number>(1.15);
@@ -298,12 +383,16 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     vertices: number | null;
     triangles: number | null;
     drawCalls: number | null;
+    fileSizeBytes: number | null;
+    maxTextureResolution: number | null;
     dimensionsMeters: { x: number; y: number; z: number } | null;
     dracoStatus: string;
   }>({
     vertices: null,
     triangles: null,
     drawCalls: null,
+    fileSizeBytes: null,
+    maxTextureResolution: null,
     dimensionsMeters: null,
     dracoStatus: '—'
   });
@@ -370,6 +459,88 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
   const formatDistanceMeters = (meters: number): string => {
     return meters < 1 ? `${meters.toFixed(3)} m` : `${meters.toFixed(2)} m`;
+  };
+
+  const formatFileSizeMb = (bytes: number | null): string => {
+    if (bytes === null || !Number.isFinite(bytes)) return '—';
+    return `${(bytes / BYTES_PER_MB).toFixed(2)} MB`;
+  };
+
+  const extractMaxTextureResolution = (
+    materialsMap: Map<THREE.Mesh, THREE.Material | THREE.Material[]>
+  ): number | null => {
+    const textureSlots = [
+      'map',
+      'normalMap',
+      'roughnessMap',
+      'metalnessMap',
+      'aoMap',
+      'emissiveMap',
+      'bumpMap',
+      'displacementMap',
+      'alphaMap',
+      'lightMap',
+      'envMap',
+      'clearcoatMap',
+      'clearcoatNormalMap',
+      'clearcoatRoughnessMap',
+      'sheenColorMap',
+      'sheenRoughnessMap',
+      'specularColorMap',
+      'specularIntensityMap',
+      'transmissionMap',
+      'thicknessMap',
+      'iridescenceMap',
+      'iridescenceThicknessMap',
+      'anisotropyMap'
+    ] as const;
+
+    const visitedTextures = new Set<THREE.Texture>();
+    materialsMap.forEach((matOrArr) => {
+      const mats = Array.isArray(matOrArr) ? matOrArr : [matOrArr];
+      for (const mat of mats) {
+        if (!mat) continue;
+        const record = mat as unknown as Record<string, unknown>;
+        for (const slot of textureSlots) {
+          const tex = record[slot];
+          if (tex && typeof tex === 'object' && (tex as THREE.Texture).isTexture) {
+            visitedTextures.add(tex as THREE.Texture);
+          }
+        }
+      }
+    });
+
+    if (visitedTextures.size === 0) {
+      return 0;
+    }
+
+    let maxPx = 0;
+    let hasUnresolved = false;
+    visitedTextures.forEach((tex) => {
+      const img = tex.image as
+        | {
+            width?: number;
+            height?: number;
+            naturalWidth?: number;
+            naturalHeight?: number;
+            videoWidth?: number;
+            videoHeight?: number;
+          }
+        | undefined;
+      const w = img?.naturalWidth || img?.videoWidth || img?.width || 0;
+      const h = img?.naturalHeight || img?.videoHeight || img?.height || 0;
+      const dim = Math.max(w, h);
+      if (dim > 0 && Number.isFinite(dim)) {
+        if (dim > maxPx) maxPx = dim;
+      } else {
+        hasUnresolved = true;
+      }
+    });
+
+    if (hasUnresolved && maxPx === 0) {
+      return null;
+    }
+    return hasUnresolved ? null : maxPx;
   };
 
   const syncMeasureProjections = useCallback(() => {
@@ -748,6 +919,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       vertices: realVerts > 0 ? realVerts : null,
       triangles: null,
       drawCalls: null,
+      fileSizeBytes: null,
+      maxTextureResolution: 0,
       dimensionsMeters: hasFallbackSize
         ? { x: fallbackSize.x, y: fallbackSize.y, z: fallbackSize.z }
         : null,
@@ -999,7 +1172,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       isDraco = false,
       targetScale = 3.2,
       wireframeMode = false,
-      compressionLabel?: string
+      compressionLabel?: string,
+      fileSizeBytes: number | null = null
     ) => {
       if (!sceneRefs.current.scene) return;
 
@@ -1047,6 +1221,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         }
       });
 
+      const maxTextureResolution = extractMaxTextureResolution(
+        uploadedModelRef.current.originalMaterialsMap
+      );
+
       // 3. Centrado del modelo en el origen (0, 0, 0)
       const box = new THREE.Box3().setFromObject(object);
       const center = box.getCenter(new THREE.Vector3());
@@ -1092,6 +1270,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         vertices: totalVerts > 0 ? totalVerts : null,
         triangles: null,
         drawCalls: null,
+        fileSizeBytes,
+        maxTextureResolution,
         dimensionsMeters,
         dracoStatus:
           compressionLabel ??
@@ -1114,7 +1294,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   // PASO 2: CARGADOR DE MODELOS MANUALES BLENDER (.GLB) CON DRACOLOADER
   // ============================================================================
   const loadBlenderGlbModel = useCallback(
-    (modelId: BuiltinModelId, wireframeMode: boolean) => {
+    async (modelId: BuiltinModelId, wireframeMode: boolean) => {
       const meta = BLENDER_MODELS_REGISTRY[modelId];
       if (!meta) return;
 
@@ -1128,6 +1308,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         return;
       }
 
+      const seq = ++loadSeqRef.current;
       setIsLoadingModel(true);
       setUploadError(null);
       soundEngine.playModelLoadSound();
@@ -1146,52 +1327,97 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       // Resolver URL Same-Origin considerando Vite BASE_URL (/Iguananet/ o /)
       const resolvedUrl = resolveModelUrl(meta.relativePath);
+      const lastSlash = resolvedUrl.lastIndexOf('/');
+      const basePath = lastSlash >= 0 ? resolvedUrl.slice(0, lastSlash + 1) : '';
 
-      // Inicializar decodificador DRACO con WebAssembly oficial de Google CDN
-      const dracoLoader = new DRACOLoader();
-      dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
-
-      // Inicializar cargador GLTF conectado al decodificador DRACO
-      const gltfLoader = new GLTFLoader();
-      gltfLoader.setDRACOLoader(dracoLoader);
-      gltfLoader.setCrossOrigin('anonymous');
-
-      gltfLoader.load(
-        resolvedUrl,
-        (gltf) => {
-          const hasDraco = Boolean(
-            gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
-          );
-          processLoadedAsset(
-            gltf.scene,
-            `${meta.title} (${meta.fileName})`,
-            hasDraco,
-            meta.targetScale,
-            wireframeMode
-          );
-          dracoLoader.dispose();
-        },
-        undefined,
-        (err) => {
-          console.warn(`[Iguana3D] Fallback procedural activo para ${meta.title} (${resolvedUrl}):`, err);
-          dracoLoader.dispose();
-
-          // Red de seguridad: si no se encontrara el archivo binario, recurrir a modelo procedural
-          if (sceneRefs.current.scene) {
-            if (sceneRefs.current.currentMeshGroup) {
-              sceneRefs.current.scene.remove(sceneRefs.current.currentMeshGroup);
-              disposeGroup(sceneRefs.current.currentMeshGroup);
-            }
-            const fallbackGroup = buildCompositeModel(modelId, wireframeMode);
-            sceneRefs.current.scene.add(fallbackGroup);
-            sceneRefs.current.currentMeshGroup = fallbackGroup;
-            setupExplodedComponents(fallbackGroup, modelId);
+      const triggerProceduralFallback = (err: unknown) => {
+        if (seq !== loadSeqRef.current) return;
+        console.warn(`[Iguana3D] Fallback procedural activo para ${meta.title} (${resolvedUrl}):`, err);
+        latestAssetBufferRef.current = {
+          buffer: null,
+          fileName: meta.fileName,
+          kind: 'procedural'
+        };
+        validationSeqRef.current += 1;
+        setValidationState({
+          status: 'not_applicable',
+          report: null,
+          errorMessage: null
+        });
+        setIsValidatorDropdownOpen(false);
+        if (sceneRefs.current.scene) {
+          if (sceneRefs.current.currentMeshGroup) {
+            sceneRefs.current.scene.remove(sceneRefs.current.currentMeshGroup);
+            disposeGroup(sceneRefs.current.currentMeshGroup);
           }
-          setIsLoadingModel(false);
+          const fallbackGroup = buildCompositeModel(modelId, wireframeMode);
+          sceneRefs.current.scene.add(fallbackGroup);
+          sceneRefs.current.currentMeshGroup = fallbackGroup;
+          setupExplodedComponents(fallbackGroup, modelId);
         }
-      );
+        setIsLoadingModel(false);
+      };
+
+      try {
+        const response = await fetch(resolvedUrl);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status} al descargar ${resolvedUrl}`);
+        }
+        const buffer = await response.arrayBuffer();
+        if (seq !== loadSeqRef.current) return;
+
+        const downloadedBytes = buffer.byteLength;
+        latestAssetBufferRef.current = {
+          buffer,
+          fileName: meta.fileName,
+          kind: 'glb'
+        };
+        validationSeqRef.current += 1;
+        setValidationState({
+          status: 'idle',
+          report: null,
+          errorMessage: null
+        });
+        setIsValidatorDropdownOpen(false);
+
+        // Inicializar decodificador DRACO con WebAssembly oficial de Google CDN
+        const dracoLoader = new DRACOLoader();
+        dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+
+        // Inicializar cargador GLTF conectado al decodificador DRACO
+        const gltfLoader = new GLTFLoader();
+        gltfLoader.setDRACOLoader(dracoLoader);
+        gltfLoader.setCrossOrigin('anonymous');
+
+        gltfLoader.parse(
+          buffer,
+          basePath,
+          (gltf) => {
+            dracoLoader.dispose();
+            if (seq !== loadSeqRef.current) return;
+            const hasDraco = Boolean(
+              gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
+            );
+            processLoadedAsset(
+              gltf.scene,
+              `${meta.title} (${meta.fileName})`,
+              hasDraco,
+              meta.targetScale,
+              wireframeMode,
+              undefined,
+              downloadedBytes
+            );
+          },
+          (err) => {
+            dracoLoader.dispose();
+            triggerProceduralFallback(err);
+          }
+        );
+      } catch (err) {
+        triggerProceduralFallback(err);
+      }
     },
-    [processLoadedAsset, buildCompositeModel, setupExplodedComponents]
+    [processLoadedAsset, buildCompositeModel, setupExplodedComponents, language]
   );
 
   // ============================================================================
@@ -1753,6 +1979,14 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       }
 
       if (decomposed) {
+        latestAssetBufferRef.current = {
+          buffer: null,
+          fileName: 'FUSION_CORE_DECOMPOSED',
+          kind: 'procedural'
+        };
+        validationSeqRef.current += 1;
+        setValidationState({ status: 'not_applicable', report: null, errorMessage: null });
+        setIsValidatorDropdownOpen(false);
         const compositeGroup = buildCompositeModel('FUSION_CORE', isWireframe);
         sceneRefs.current.scene.add(compositeGroup);
         sceneRefs.current.currentMeshGroup = compositeGroup;
@@ -1781,6 +2015,14 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       }
 
       if (decomposed) {
+        latestAssetBufferRef.current = {
+          buffer: null,
+          fileName: 'TERMINAL_DECOMPOSED',
+          kind: 'procedural'
+        };
+        validationSeqRef.current += 1;
+        setValidationState({ status: 'not_applicable', report: null, errorMessage: null });
+        setIsValidatorDropdownOpen(false);
         const compositeGroup = buildCompositeModel('TERMINAL', isWireframe);
         sceneRefs.current.scene.add(compositeGroup);
         sceneRefs.current.currentMeshGroup = compositeGroup;
@@ -1868,75 +2110,450 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
   };
 
-  // Load Model with DRACOLoader Google CDN standard
-  const handleLoadFile = useCallback(async (file: File) => {
-    pendingPointRef.current = null;
-    setPendingMeasurePoint(null);
-    setIsLoadingModel(true);
-    setUploadError(null);
-    setAutoRotate(false);
-    autoRotateRef.current = false;
-    soundEngine.playModelLoadSound();
-
-    const ext = file.name.split('.').pop()?.toLowerCase();
+  // Ejecutar validador oficial glTF usando el ArrayBuffer ya descargado/leído
+  const runGltfValidation = useCallback(async (buffer: ArrayBuffer, fileName: string) => {
+    const valSeq = ++validationSeqRef.current;
+    setValidationState({
+      status: 'validating',
+      report: null,
+      errorMessage: null
+    });
 
     try {
-      if (ext === 'glb' || ext === 'gltf') {
-        const buffer = await file.arrayBuffer();
+      const report = await validateGlbBytes(buffer, fileName);
+      if (valSeq !== validationSeqRef.current) return;
+      setValidationState({
+        status: 'ready',
+        report,
+        errorMessage: null
+      });
+    } catch (err: unknown) {
+      if (valSeq !== validationSeqRef.current) return;
+      const message = err instanceof Error ? err.message : 'Error ejecutando gltf-validator';
+      setValidationState({
+        status: 'error',
+        report: null,
+        errorMessage: message
+      });
+    }
+  }, []);
 
-        // Official Google CDN DRACO Decoder setup (Mandato SGX)
-        const dracoLoader = new DRACOLoader();
-        dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+  const handleManualValidate = () => {
+    const cached = latestAssetBufferRef.current;
+    if (!cached || !cached.buffer) return;
+    if (cached.kind !== 'glb' && cached.kind !== 'gltf-embedded') return;
+    soundEngine.playClickSound();
+    void runGltfValidation(cached.buffer, cached.fileName);
+  };
 
-        const gltfLoader = new GLTFLoader();
-        gltfLoader.setDRACOLoader(dracoLoader);
-        gltfLoader.setCrossOrigin('anonymous');
+  // Load Model with DRACOLoader Google CDN standard
+  const handleLoadFile = useCallback(
+    async (file: File) => {
+      const seq = ++loadSeqRef.current;
+      pendingPointRef.current = null;
+      setPendingMeasurePoint(null);
+      setIsLoadingModel(true);
+      setUploadError(null);
+      setAutoRotate(false);
+      autoRotateRef.current = false;
+      setIsValidatorDropdownOpen(false);
+      soundEngine.playModelLoadSound();
 
-        gltfLoader.parse(
-          buffer,
-          '',
-          (gltf) => {
-            const hasDraco = Boolean(
-              gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
-            );
-            processLoadedAsset(gltf.scene, file.name, hasDraco);
-            dracoLoader.dispose();
-          },
-          (err) => {
-            console.error('Error parseando GLTF/DRACO:', err);
-            setUploadError('Error parseando el archivo 3D. Asegúrate de que sea un modelo .GLB/.GLTF válido.');
-            setIsLoadingModel(false);
-            dracoLoader.dispose();
+      const ext = file.name.split('.').pop()?.toLowerCase();
+
+      try {
+        if (ext === 'glb' || ext === 'gltf') {
+          const buffer = await file.arrayBuffer();
+          if (seq !== loadSeqRef.current) return;
+          const uploadedBytes = buffer.byteLength;
+
+          let kind: 'glb' | 'gltf-embedded' | 'gltf-external' = 'glb';
+          if (ext === 'gltf') {
+            const text = new TextDecoder().decode(buffer);
+            kind = hasExternalGltfResources(text) ? 'gltf-external' : 'gltf-embedded';
           }
-        );
-      } else if (ext === 'obj') {
-        const text = await file.text();
-        const objLoader = new OBJLoader();
-        const obj = objLoader.parse(text);
-        processLoadedAsset(obj, file.name, false, 3.2, false, 'SIN COMPRESIÓN');
-      } else if (ext === 'stl') {
-        const buffer = await file.arrayBuffer();
-        const stlLoader = new STLLoader();
-        const geo = stlLoader.parse(buffer);
-        const mat = new THREE.MeshStandardMaterial({
-          color: 0x99eeff,
-          metalness: 0.85,
-          roughness: 0.2
-        });
-        const mesh = new THREE.Mesh(geo, mat);
-        const group = new THREE.Group();
-        group.add(mesh);
-        processLoadedAsset(group, file.name, false, 3.2, false, 'SIN COMPRESIÓN');
-      } else {
-        setUploadError(`Formato ".${ext}" no soportado. Sube un archivo .glb, .gltf, .obj o .stl.`);
+
+          latestAssetBufferRef.current = {
+            buffer,
+            fileName: file.name,
+            kind
+          };
+
+          if (kind === 'gltf-external') {
+            validationSeqRef.current += 1;
+            setValidationState({
+              status: 'not_applicable',
+              report: null,
+              errorMessage: null
+            });
+          } else if (kind === 'glb') {
+            void runGltfValidation(buffer, file.name);
+          } else {
+            validationSeqRef.current += 1;
+            setValidationState({
+              status: 'idle',
+              report: null,
+              errorMessage: null
+            });
+          }
+
+          // Official Google CDN DRACO Decoder setup (Mandato SGX)
+          const dracoLoader = new DRACOLoader();
+          dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+
+          const gltfLoader = new GLTFLoader();
+          gltfLoader.setDRACOLoader(dracoLoader);
+          gltfLoader.setCrossOrigin('anonymous');
+
+          gltfLoader.parse(
+            buffer,
+            '',
+            (gltf) => {
+              dracoLoader.dispose();
+              if (seq !== loadSeqRef.current) return;
+              const hasDraco = Boolean(
+                gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
+              );
+              processLoadedAsset(
+                gltf.scene,
+                file.name,
+                hasDraco,
+                3.2,
+                false,
+                undefined,
+                uploadedBytes
+              );
+            },
+            (err) => {
+              dracoLoader.dispose();
+              if (seq !== loadSeqRef.current) return;
+              console.error('Error parseando GLTF/DRACO:', err);
+              setUploadError('Error parseando el archivo 3D. Asegúrate de que sea un modelo .GLB/.GLTF válido.');
+              setIsLoadingModel(false);
+            }
+          );
+        } else if (ext === 'obj') {
+          latestAssetBufferRef.current = {
+            buffer: null,
+            fileName: file.name,
+            kind: 'obj'
+          };
+          validationSeqRef.current += 1;
+          setValidationState({
+            status: 'not_applicable',
+            report: null,
+            errorMessage: null
+          });
+          const text = await file.text();
+          if (seq !== loadSeqRef.current) return;
+          const objLoader = new OBJLoader();
+          const obj = objLoader.parse(text);
+          processLoadedAsset(obj, file.name, false, 3.2, false, 'SIN COMPRESIÓN', file.size);
+        } else if (ext === 'stl') {
+          latestAssetBufferRef.current = {
+            buffer: null,
+            fileName: file.name,
+            kind: 'stl'
+          };
+          validationSeqRef.current += 1;
+          setValidationState({
+            status: 'not_applicable',
+            report: null,
+            errorMessage: null
+          });
+          const buffer = await file.arrayBuffer();
+          if (seq !== loadSeqRef.current) return;
+          const stlLoader = new STLLoader();
+          const geo = stlLoader.parse(buffer);
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0x99eeff,
+            metalness: 0.85,
+            roughness: 0.2
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          const group = new THREE.Group();
+          group.add(mesh);
+          processLoadedAsset(group, file.name, false, 3.2, false, 'SIN COMPRESIÓN', buffer.byteLength);
+        } else {
+          setUploadError(`Formato ".${ext}" no soportado. Sube un archivo .glb, .gltf, .obj o .stl.`);
+          setIsLoadingModel(false);
+        }
+      } catch (err: unknown) {
+        if (seq !== loadSeqRef.current) return;
+        console.error(err);
+        const message = err instanceof Error ? err.message : 'Error inesperado al cargar el archivo 3D.';
+        setUploadError(message);
         setIsLoadingModel(false);
       }
-    } catch (err: any) {
-      console.error(err);
-      setUploadError(err?.message || 'Error inesperado al cargar el archivo 3D.');
-      setIsLoadingModel(false);
+    },
+    [processLoadedAsset, runGltfValidation]
+  );
+
+  const gltfErrorsMetric =
+    validationState.status === 'ready' && validationState.report
+      ? validationState.report.issues.numErrors
+      : null;
+
+  const activeAuditProfile = AUDIT_PROFILES[auditProfileId];
+  const auditEvaluation = useMemo(
+    () =>
+      evaluate(activeAuditProfile, {
+        fileSizeBytes: stats.fileSizeBytes,
+        triangles: stats.triangles,
+        drawCalls: stats.drawCalls,
+        maxTextureResolution: stats.maxTextureResolution,
+        gltfErrors: gltfErrorsMetric
+      }),
+    [
+      activeAuditProfile,
+      stats.fileSizeBytes,
+      stats.triangles,
+      stats.drawCalls,
+      stats.maxTextureResolution,
+      gltfErrorsMetric
+    ]
+  );
+
+  // Sincronizar ?profile= en la URL (sin recargar)
+  const handleAuditProfileChange = (nextId: AuditProfileId) => {
+    soundEngine.playClickSound();
+    setAuditProfileId(nextId);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('profile', nextId);
+      window.history.replaceState(null, '', url.toString());
     }
-  }, [processLoadedAsset]);
+  };
+
+  // Asegurar que ?profile= exista en la URL si el usuario llegó con un parámetro o default
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('profile') !== auditProfileId) {
+      url.searchParams.set('profile', auditProfileId);
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, [auditProfileId]);
+
+  // Sincronizar ?model= en la URL para enlace compartible
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('model') !== activeModelId) {
+      url.searchParams.set('model', activeModelId);
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, [activeModelId]);
+
+  const gltfValidationSummary = useMemo<GltfValidationSummary>(
+    () => ({
+      status: validationState.status,
+      validatorVersion: validationState.report?.validatorVersion ?? null,
+      numErrors: validationState.report?.issues.numErrors ?? null,
+      numWarnings: validationState.report?.issues.numWarnings ?? null,
+      numInfos: validationState.report?.issues.numInfos ?? null,
+      numHints: validationState.report?.issues.numHints ?? null,
+      errorMessage: validationState.errorMessage
+    }),
+    [validationState]
+  );
+
+  // Guardar evaluación actual en el estado compartido para el informe
+  useEffect(() => {
+    setAuditSnapshot({
+      modelKey: activeModelKey,
+      modelName: activeModelDisplayName,
+      profileId: auditProfileId,
+      metrics: {
+        fileSizeBytes: stats.fileSizeBytes,
+        triangles: stats.triangles,
+        drawCalls: stats.drawCalls,
+        maxTextureResolution: stats.maxTextureResolution,
+        gltfErrors: gltfErrorsMetric
+      },
+      evaluation: auditEvaluation,
+      gltfValidation: gltfValidationSummary,
+      updatedAt: new Date().toISOString()
+    });
+  }, [
+    activeModelKey,
+    activeModelDisplayName,
+    auditProfileId,
+    stats.fileSizeBytes,
+    stats.triangles,
+    stats.drawCalls,
+    stats.maxTextureResolution,
+    gltfErrorsMetric,
+    auditEvaluation,
+    gltfValidationSummary,
+    setAuditSnapshot
+  ]);
+
+  // Captura bajo demanda: renderiza + toDataURL en el mismo tick (sin activar preserveDrawingBuffer permanente)
+  const captureViewportScreenshot = useCallback((): string | null => {
+    const renderer = sceneRefs.current.renderer;
+    const scene = sceneRefs.current.scene;
+    const camera = sceneRefs.current.camera;
+    if (!renderer || !scene || !camera) return null;
+    try {
+      renderer.render(scene, camera);
+      return renderer.domElement.toDataURL('image/png');
+    } catch (err) {
+      console.error('Error capturing WebGL viewport snapshot:', err);
+      return null;
+    }
+  }, []);
+
+  // FPS promedio real medido; devuelve null si aún no hay muestras
+  const getMeasuredAverageFps = useCallback((): number | null => {
+    const deltas = perfMonitorRef.current.deltas;
+    if (!deltas || deltas.length === 0) return null;
+    const sum = deltas.reduce((acc, d) => acc + d, 0);
+    if (sum <= 0 || !Number.isFinite(sum)) return null;
+    const avgDelta = sum / deltas.length;
+    return avgDelta > 0 ? Math.round(1000 / avgDelta) : null;
+  }, []);
+
+  const buildShareUrl = useCallback(
+    (briefId?: ClientBriefId): string => {
+      if (typeof window === 'undefined') return '';
+      const url = new URL(window.location.href);
+      url.searchParams.set('model', activeModelId);
+      url.searchParams.set(
+        'profile',
+        briefId ? CLIENT_BRIEFS_BY_ID[briefId].referenceProfileId : auditProfileId
+      );
+      if (briefId) {
+        url.searchParams.set('brief', briefId);
+      } else {
+        url.searchParams.delete('brief');
+      }
+      url.searchParams.set('lang', language);
+      return url.toString();
+    },
+    [activeModelId, auditProfileId, language]
+  );
+
+  const briefCatalogChoices = useMemo<CatalogModelChoice[]>(() => {
+    const descMap: Record<BuiltinModelId, { title: string; category: string }> = {
+      TERMINAL: t.inspectionBay.modelDescriptions.terminal,
+      DRONE: t.inspectionBay.modelDescriptions.drone,
+      ARCHVIZ: t.inspectionBay.modelDescriptions.archviz,
+      FUSION_CORE: t.inspectionBay.modelDescriptions.fusionCore,
+      MICROWAVE: t.inspectionBay.modelDescriptions.microwave,
+      GARITA: t.inspectionBay.modelDescriptions.garita,
+      ATM: t.inspectionBay.modelDescriptions.atm,
+      ROBOT: t.inspectionBay.modelDescriptions.robot
+    };
+    return Object.values(BLENDER_MODELS_REGISTRY).map((meta) => ({
+      id: meta.id,
+      title: descMap[meta.id]?.title ?? meta.title,
+      fileName: meta.fileName,
+      category: descMap[meta.id]?.category ?? meta.category
+    }));
+  }, [t]);
+
+  const handleOpenBriefInReport = (briefId: ClientBriefId) => {
+    soundEngine.playClickSound();
+    const brief = CLIENT_BRIEFS_BY_ID[briefId];
+    const summary = evaluateClientBrief(brief, {
+      fileSizeBytes: stats.fileSizeBytes,
+      triangles: stats.triangles,
+      drawCalls: stats.drawCalls,
+      maxTextureResolution: stats.maxTextureResolution,
+      gltfErrors: gltfErrorsMetric
+    });
+    const screenshotDataUrl = captureViewportScreenshot();
+    const assetName = uploadedModelName
+      ? uploadedModelName
+      : BLENDER_MODELS_REGISTRY[activeModelId]?.title ?? null;
+
+    setIsBriefModalOpen(false);
+    setActiveReport({
+      assetName,
+      modelId: activeModelId,
+      isUploadedFile: Boolean(uploadedModelName),
+      generatedAtIso: new Date().toISOString(),
+      profile: brief.budgetProfile,
+      dimensionsMeters: stats.dimensionsMeters,
+      averageFps: getMeasuredAverageFps(),
+      evaluation: summary.evaluation,
+      validatorSummary: gltfValidationSummary,
+      validatorMessages: validationState.report?.issues.messages ?? [],
+      measurements: visibleMeasurements,
+      screenshotDataUrl,
+      shareUrl: buildShareUrl(briefId),
+      briefContext: {
+        brief,
+        summary
+      }
+    });
+  };
+
+  const handleOpenAuditReport = () => {
+    soundEngine.playClickSound();
+    const screenshotDataUrl = captureViewportScreenshot();
+    const assetName = uploadedModelName
+      ? uploadedModelName
+      : BLENDER_MODELS_REGISTRY[activeModelId]?.title ?? null;
+
+    setActiveReport({
+      assetName,
+      modelId: activeModelId,
+      isUploadedFile: Boolean(uploadedModelName),
+      generatedAtIso: new Date().toISOString(),
+      profile: activeAuditProfile,
+      dimensionsMeters: stats.dimensionsMeters,
+      averageFps: getMeasuredAverageFps(),
+      evaluation: auditEvaluation,
+      validatorSummary: gltfValidationSummary,
+      validatorMessages: validationState.report?.issues.messages ?? [],
+      measurements: visibleMeasurements,
+      screenshotDataUrl,
+      shareUrl: buildShareUrl()
+    });
+  };
+
+  const getStatusLabel = (status: AuditCriterionStatus | AuditGlobalVerdict): string => {
+    switch (status) {
+      case 'pass':
+        return t.inspectionBay.auditPass;
+      case 'warn':
+        return t.inspectionBay.auditWarn;
+      case 'fail':
+        return t.inspectionBay.auditFail;
+      default:
+        return t.inspectionBay.auditUnknown;
+    }
+  };
+
+  const getStatusTone = (status: AuditCriterionStatus | AuditGlobalVerdict): StatusChipTone => {
+    switch (status) {
+      case 'pass':
+        return 'pass';
+      case 'warn':
+        return 'warn';
+      case 'fail':
+        return 'fail';
+      default:
+        return 'neutral';
+    }
+  };
+
+  const getSeverityChipProps = (
+    severity: GltfIssueSeverity
+  ): { label: string; tone: StatusChipTone } => {
+    switch (severity) {
+      case 0:
+        return { label: t.inspectionBay.validatorSeverityError, tone: 'fail' };
+      case 1:
+        return { label: t.inspectionBay.validatorSeverityWarning, tone: 'warn' };
+      case 2:
+        return { label: t.inspectionBay.validatorSeverityInfo, tone: 'info' };
+      default:
+        return { label: t.inspectionBay.validatorSeverityHint, tone: 'neutral' };
+    }
+  };
 
   // File input change
   const onFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1966,8 +2583,21 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           </span>
         </div>
 
-        {/* Active Model Indicator HUD */}
-        <div className="flex items-center gap-2">
+        {/* Active Model Indicator HUD & Brief Mode Trigger */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClickSound();
+              setIsBriefModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black border border-[#99EEFF]/45 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            title={t.hud.briefTooltip}
+          >
+            <Briefcase className="w-3.5 h-3.5" />
+            <span>{t.inspectionBay.briefBtn}</span>
+          </button>
+
           <span className="text-slate-400 font-mono-telemetry text-[11px] hidden sm:inline">
             {language === 'es' ? 'PROP EN VISOR:' : 'ACTIVE PROP:'}
           </span>
@@ -2098,7 +2728,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         )}
 
         {/* Floating Telemetry Box (Mandato Grimoire) */}
-        <div className="absolute top-4 left-4 z-20 w-72 bg-[#0e1b24]/90 backdrop-blur-md border border-[#99EEFF]/30 clip-chamfer-45 p-4 text-xs space-y-2.5 shadow-xl pointer-events-auto">
+        <div className="absolute top-4 left-4 z-20 w-72 sm:w-80 max-h-[calc(100%-2rem)] overflow-y-auto bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/30 clip-chamfer-45 p-3.5 text-xs space-y-2.5 shadow-xl pointer-events-auto">
           <div className="flex items-center justify-between pb-2 border-b border-[#99EEFF]/20">
             <div className="flex items-center gap-2">
               <Cpu className="w-4 h-4 text-[#F57E00]" />
@@ -2119,7 +2749,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             </span>
           </div>
 
-          <div className="space-y-1.5 font-mono-telemetry text-[11px]">
+          <div className="space-y-1 font-mono-telemetry text-[11px]">
             <div className="flex justify-between items-center text-slate-300">
               <span className="text-slate-400">{t.inspectionBay.vertices}:</span>
               <span className="text-[#99EEFF] font-bold">
@@ -2172,6 +2802,251 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 </span>
                 <span className="text-[#99EEFF] font-bold">
                   {Math.round(explodeFactor * 100)}% ({activeExplodedCount} {language === 'es' ? 'piezas' : 'parts'})
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Auditoría Khronos 3D Commerce: Selector de Perfil + Tabla PASA/REVISAR/FALLA */}
+          <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
+            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+              <span className="font-heading font-bold text-[10px] tracking-wider text-[#99EEFF] uppercase">
+                {t.inspectionBay.auditTitle}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <StatusChip
+                  size="sm"
+                  tone={getStatusTone(auditEvaluation.globalVerdict)}
+                  label={`${t.inspectionBay.auditVerdictLabel} ${getStatusLabel(
+                    auditEvaluation.globalVerdict
+                  )}`}
+                />
+                <button
+                  type="button"
+                  onClick={handleOpenAuditReport}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-mono-telemetry text-[10px] font-bold transition-colors shadow-sm cursor-pointer"
+                  title={t.inspectionBay.reportTitle}
+                >
+                  <FileText className="w-3 h-3" />
+                  <span>{t.inspectionBay.reportBtn}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 font-mono-telemetry text-[10px]">
+              <label htmlFor="audit-profile-select" className="text-slate-400 shrink-0">
+                {t.inspectionBay.auditProfileLabel}
+              </label>
+              <select
+                id="audit-profile-select"
+                value={auditProfileId}
+                onChange={(e) => {
+                  if (isAuditProfileId(e.target.value)) {
+                    handleAuditProfileChange(e.target.value);
+                  }
+                }}
+                className="w-full bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 rounded px-2 py-1 text-[10px] font-bold focus:outline-none focus:border-[#F57E00] cursor-pointer"
+              >
+                {AUDIT_PROFILE_LIST.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {language === 'es' ? profile.labelEs : profile.labelEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <table className="w-full font-mono-telemetry text-[10px] border-collapse">
+              <tbody>
+                <tr className="border-b border-[#99EEFF]/10">
+                  <td className="py-1 text-slate-400">{t.inspectionBay.auditWeight}</td>
+                  <td className="py-1 text-right text-slate-200 pr-2">
+                    {formatFileSizeMb(auditEvaluation.criteria.fileSizeBytes.value)} /{' '}
+                    {(auditEvaluation.criteria.fileSizeBytes.limit / BYTES_PER_MB).toFixed(1)} MB
+                  </td>
+                  <td className="py-1 text-right">
+                    <StatusChip
+                      tone={getStatusTone(auditEvaluation.criteria.fileSizeBytes.status)}
+                      label={getStatusLabel(auditEvaluation.criteria.fileSizeBytes.status)}
+                    />
+                  </td>
+                </tr>
+                <tr className="border-b border-[#99EEFF]/10">
+                  <td className="py-1 text-slate-400">
+                    {language === 'es' ? 'Triángulos' : 'Triangles'}
+                  </td>
+                  <td className="py-1 text-right text-slate-200 pr-2">
+                    {auditEvaluation.criteria.triangles.value !== null
+                      ? auditEvaluation.criteria.triangles.value.toLocaleString()
+                      : '—'}{' '}
+                    / {auditEvaluation.criteria.triangles.limit.toLocaleString()}
+                  </td>
+                  <td className="py-1 text-right">
+                    <StatusChip
+                      tone={getStatusTone(auditEvaluation.criteria.triangles.status)}
+                      label={getStatusLabel(auditEvaluation.criteria.triangles.status)}
+                    />
+                  </td>
+                </tr>
+                <tr className="border-b border-[#99EEFF]/10">
+                  <td className="py-1 text-slate-400">Draw Calls</td>
+                  <td className="py-1 text-right text-slate-200 pr-2">
+                    {auditEvaluation.criteria.drawCalls.value !== null
+                      ? auditEvaluation.criteria.drawCalls.value
+                      : '—'}{' '}
+                    / &lt;{auditEvaluation.criteria.drawCalls.target} ({auditEvaluation.criteria.drawCalls.limit})
+                  </td>
+                  <td className="py-1 text-right">
+                    <StatusChip
+                      tone={getStatusTone(auditEvaluation.criteria.drawCalls.status)}
+                      label={getStatusLabel(auditEvaluation.criteria.drawCalls.status)}
+                    />
+                  </td>
+                </tr>
+                <tr className="border-b border-[#99EEFF]/10">
+                  <td className="py-1 text-slate-400">{t.inspectionBay.auditMaxTex}</td>
+                  <td className="py-1 text-right text-slate-200 pr-2">
+                    {auditEvaluation.criteria.maxTextureResolution.value !== null
+                      ? `${auditEvaluation.criteria.maxTextureResolution.value} px`
+                      : '—'}{' '}
+                    / {auditEvaluation.criteria.maxTextureResolution.limit} px
+                  </td>
+                  <td className="py-1 text-right">
+                    <StatusChip
+                      tone={getStatusTone(auditEvaluation.criteria.maxTextureResolution.status)}
+                      label={getStatusLabel(auditEvaluation.criteria.maxTextureResolution.status)}
+                    />
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1 text-slate-400">{t.inspectionBay.auditGltfValidator}</td>
+                  <td className="py-1 text-right text-slate-200 pr-2">
+                    {validationState.status === 'not_applicable'
+                      ? t.inspectionBay.validatorNotApplicable
+                      : auditEvaluation.criteria.gltfErrors.value !== null
+                        ? `${auditEvaluation.criteria.gltfErrors.value} / 0 ${t.inspectionBay.validatorErrors}`
+                        : t.inspectionBay.validatorPending}
+                  </td>
+                  <td className="py-1 text-right">
+                    <StatusChip
+                      tone={getStatusTone(auditEvaluation.criteria.gltfErrors.status)}
+                      label={getStatusLabel(auditEvaluation.criteria.gltfErrors.status)}
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* Chip VALIDADOR KHRONOS + Desplegable de Mensajes */}
+          <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <FileCheck2 className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
+                <span className="font-heading font-bold text-[10px] tracking-wider text-white truncate">
+                  {t.inspectionBay.validatorTitle}
+                </span>
+              </div>
+              {validationState.status === 'not_applicable' ? (
+                <StatusChip tone="neutral" label={t.inspectionBay.validatorNotApplicable} />
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleManualValidate}
+                  disabled={
+                    isLoadingModel ||
+                    validationState.status === 'validating' ||
+                    !latestAssetBufferRef.current?.buffer
+                  }
+                  className="px-2 py-0.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/45 hover:border-[#F57E00] font-mono-telemetry text-[10px] font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {validationState.status === 'validating'
+                    ? t.inspectionBay.validatorRunning
+                    : t.inspectionBay.validatorBtn}
+                </button>
+              )}
+            </div>
+
+            {validationState.status === 'ready' && validationState.report && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <StatusChip
+                      tone={validationState.report.issues.numErrors > 0 ? 'fail' : 'pass'}
+                      label={`${validationState.report.issues.numErrors} ${t.inspectionBay.validatorErrors}`}
+                    />
+                    <StatusChip
+                      tone={validationState.report.issues.numWarnings > 0 ? 'warn' : 'neutral'}
+                      label={`${validationState.report.issues.numWarnings} ${t.inspectionBay.validatorWarnings}`}
+                    />
+                    <StatusChip
+                      tone={validationState.report.issues.numInfos > 0 ? 'info' : 'neutral'}
+                      label={`${validationState.report.issues.numInfos} ${t.inspectionBay.validatorInfos}`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsValidatorDropdownOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-[10px] font-mono-telemetry text-[#99EEFF] hover:text-white cursor-pointer"
+                  >
+                    <span>
+                      {isValidatorDropdownOpen
+                        ? t.inspectionBay.validatorHideMessages
+                        : t.inspectionBay.validatorShowMessages}{' '}
+                      ({validationState.report.issues.messages.length})
+                    </span>
+                    {isValidatorDropdownOpen ? (
+                      <ChevronUp className="w-3 h-3" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3" />
+                    )}
+                  </button>
+                </div>
+
+                {isValidatorDropdownOpen && (
+                  <div className="max-h-44 overflow-y-auto rounded bg-[#162937]/90 border border-[#99EEFF]/25 p-2 space-y-1.5 font-mono-telemetry text-[10px]">
+                    {validationState.report.issues.messages.length === 0 ? (
+                      <p className="text-emerald-300">{t.inspectionBay.validatorNoMessages}</p>
+                    ) : (
+                      validationState.report.issues.messages.map((msg, idx) => {
+                        const sev = getSeverityChipProps(msg.severity);
+                        return (
+                          <div
+                            key={`${msg.code}-${idx}`}
+                            className="p-1.5 rounded bg-[#0e1b24]/85 border border-[#99EEFF]/15 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                              <StatusChip tone={sev.tone} label={sev.label} />
+                              <span className="text-[9px] text-slate-300 font-bold truncate">
+                                {msg.code}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-200 leading-snug break-words">
+                              {msg.message}
+                            </p>
+                            {(msg.pointer || typeof msg.offset === 'number') && (
+                              <p className="text-[9px] text-slate-400 break-all">
+                                {msg.pointer ?? `offset:${msg.offset}`}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                    {validationState.report.issues.truncated && (
+                      <p className="text-[9px] text-amber-300">
+                        {t.inspectionBay.validatorTruncated}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {validationState.status === 'error' && validationState.errorMessage && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <StatusChip tone="fail" label={t.inspectionBay.validatorSeverityError} />
+                <span className="text-[10px] font-mono-telemetry text-red-300 break-all">
+                  {validationState.errorMessage}
                 </span>
               </div>
             )}
@@ -2445,6 +3320,34 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           </label>
         </div>
       </div>
+      {isBriefModalOpen && (
+        <ClientBriefModal
+          isOpen={isBriefModalOpen}
+          selectedBriefId={selectedBriefId}
+          onSelectBrief={setSelectedBriefId}
+          onClose={() => setIsBriefModalOpen(false)}
+          catalogModels={briefCatalogChoices}
+          activeModelId={activeModelId}
+          uploadedModelName={uploadedModelName}
+          isLoadingModel={isLoadingModel}
+          liveMetrics={{
+            fileSizeBytes: stats.fileSizeBytes,
+            triangles: stats.triangles,
+            drawCalls: stats.drawCalls,
+            maxTextureResolution: stats.maxTextureResolution,
+            gltfErrors: gltfErrorsMetric
+          }}
+          gltfValidationStatus={validationState.status}
+          canRunGltfValidate={Boolean(latestAssetBufferRef.current?.buffer)}
+          onSelectCatalogModel={handleModelSelect}
+          onTriggerGltfValidate={handleManualValidate}
+          onOpenInAuditReport={handleOpenBriefInReport}
+          shareUrl={buildShareUrl(selectedBriefId)}
+        />
+      )}
+      {activeReport && (
+        <AuditReportModal report={activeReport} onClose={() => setActiveReport(null)} />
+      )}
     </div>
   );
 };

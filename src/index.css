@@ -143,3 +143,75 @@
   background: #345c7b;
   border-color: #99EEFF;
 }
+
+/* Dedicated A4 Print / PDF Sheet for Audit Report */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body > *:not(.audit-print-portal) {
+    display: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .audit-print-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .audit-print-sheet {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+  }
+
+  .audit-print-card {
+    background: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+    break-inside: avoid;
+  }
+
+  .audit-print-muted {
+    color: #475569 !important;
+  }
+
+  .audit-print-strong {
+    color: #0f172a !important;
+  }
+
+  .audit-print-chip {
+    border-color: #64748b !important;
+    color: #0f172a !important;
+    background: #f1f5f9 !important;
+  }
+}

@@ -1,4 +1,7 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, ReactNode } from 'react';
+import { AuditProfileId } from '../audit/profiles';
+import { AssetAuditMetrics, AuditEvaluation } from '../audit/evaluate';
+import { CLIENT_BRIEFS, ClientBriefId, isClientBriefId } from '../briefs';
 
 export interface MeasurementPoint3D {
   x: number;
@@ -18,17 +21,72 @@ export interface MeasurementRecord {
   createdAt: string;
 }
 
+export interface GltfValidationSummary {
+  status: 'idle' | 'validating' | 'ready' | 'not_applicable' | 'error';
+  validatorVersion: string | null;
+  numErrors: number | null;
+  numWarnings: number | null;
+  numInfos: number | null;
+  numHints: number | null;
+  errorMessage?: string | null;
+}
+
+export interface AuditSnapshot {
+  modelKey: string;
+  modelName: string;
+  profileId: AuditProfileId;
+  metrics: AssetAuditMetrics;
+  evaluation: AuditEvaluation;
+  gltfValidation: GltfValidationSummary | null;
+  updatedAt: string;
+}
+
 interface InspectionDataContextType {
   measurements: MeasurementRecord[];
   addMeasurement: (record: MeasurementRecord) => void;
   removeMeasurement: (id: string) => void;
   clearMeasurements: (modelKey?: string) => void;
+  auditSnapshot: AuditSnapshot | null;
+  setAuditSnapshot: (snapshot: AuditSnapshot | null) => void;
+  isBriefModalOpen: boolean;
+  setIsBriefModalOpen: (open: boolean) => void;
+  selectedBriefId: ClientBriefId;
+  setSelectedBriefId: (id: ClientBriefId) => void;
 }
 
 const InspectionDataContext = createContext<InspectionDataContextType | undefined>(undefined);
 
 export const InspectionDataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [measurements, setMeasurements] = useState<MeasurementRecord[]>([]);
+  const [auditSnapshot, setAuditSnapshot] = useState<AuditSnapshot | null>(null);
+  const [selectedBriefId, setSelectedBriefId] = useState<ClientBriefId>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('brief');
+      if (isClientBriefId(param)) return param;
+    }
+    return CLIENT_BRIEFS[0].id;
+  });
+  const [isBriefModalOpen, setIsBriefModalOpen] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('brief');
+      return isClientBriefId(param);
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (isBriefModalOpen) {
+      if (url.searchParams.get('brief') !== selectedBriefId) {
+        url.searchParams.set('brief', selectedBriefId);
+        window.history.replaceState(null, '', url.toString());
+      }
+    } else if (url.searchParams.has('brief')) {
+      url.searchParams.delete('brief');
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, [isBriefModalOpen, selectedBriefId]);
 
   const addMeasurement = useCallback((record: MeasurementRecord) => {
     setMeasurements((prev) => [...prev, record]);
@@ -52,7 +110,13 @@ export const InspectionDataProvider: React.FC<{ children: ReactNode }> = ({ chil
         measurements,
         addMeasurement,
         removeMeasurement,
-        clearMeasurements
+        clearMeasurements,
+        auditSnapshot,
+        setAuditSnapshot,
+        isBriefModalOpen,
+        setIsBriefModalOpen,
+        selectedBriefId,
+        setSelectedBriefId
       }}
     >
       {children}

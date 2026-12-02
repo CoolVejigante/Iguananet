@@ -10,7 +10,7 @@
  * Full bilingual support (ES / EN) via useLanguage().
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Layers,
   Box,
@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
-import { IguanaInspectionBay, BuiltinModelId } from './IguanaInspectionBay';
+import { IguanaInspectionBay, BuiltinModelId, isBuiltinModelId } from './IguanaInspectionBay';
 import logoFull from '../assets/images/iguananetconcept-removebg-preview.png';
 import modaparfinalImg from '../assets/images/modaparfinal.png';
 import iguanaModelImg from '../assets/images/iguana_model_3d.png';
@@ -167,9 +167,24 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
 
 export const IguanaPortfolioMatrix: React.FC = () => {
   const { t, language } = useLanguage();
-  const [selectedInspectModel, setSelectedInspectModel] = useState<BuiltinModelId>('TERMINAL');
+  const [selectedInspectModel, setSelectedInspectModel] = useState<BuiltinModelId>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('model');
+      if (isBuiltinModelId(param)) return param;
+    }
+    return 'TERMINAL';
+  });
   const [isCatalogExpanded, setIsCatalogExpanded] = useState<boolean>(true);
   const [selectedFilter, setSelectedFilter] = useState<FilterCategoryId>('ALL');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('model') !== selectedInspectModel) {
+      url.searchParams.set('model', selectedInspectModel);
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, [selectedInspectModel]);
 
   const artworks: ArtworkProject[] = [
     {

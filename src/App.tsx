@@ -20,7 +20,12 @@ import { IguanaGlassHUD } from './components/IguanaGlassHUD';
 import { IguanaGatekeeper } from './components/IguanaGatekeeper';
 
 function AppContent() {
-  const [showGatekeeper, setShowGatekeeper] = useState<boolean>(true);
+  const [showGatekeeper, setShowGatekeeper] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return !new URLSearchParams(window.location.search).has('brief');
+    }
+    return true;
+  });
   const [isStageMode, setIsStageMode] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
 
