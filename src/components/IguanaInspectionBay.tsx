@@ -91,7 +91,8 @@ export type BuiltinModelId =
   | 'MICROWAVE'
   | 'GARITA'
   | 'ATM'
-  | 'ROBOT';
+  | 'ROBOT'
+  | 'FOUNTAIN';
 
 export const isBuiltinModelId = (value: string | null | undefined): value is BuiltinModelId => {
   return (
@@ -102,7 +103,8 @@ export const isBuiltinModelId = (value: string | null | undefined): value is Bui
     value === 'MICROWAVE' ||
     value === 'GARITA' ||
     value === 'ATM' ||
-    value === 'ROBOT'
+    value === 'ROBOT' ||
+    value === 'FOUNTAIN'
   );
 };
 
@@ -192,7 +194,7 @@ export const BLENDER_MODELS_REGISTRY: Record<BuiltinModelId, BlenderModelMeta> =
     fileName: 'garita.glb',
     relativePath: 'assets/models/garita.glb',
     targetScale: 3.2,
-    description: 'Garita emblemática de inspiración colonial puertorriqueña adaptada con acabados reflectantes PBR y clearcoat.'
+    description: 'Garita emblemática de inspiración colonial puertorriqueña reconstruida con mampostería texturizada PBR y acabado clearcoat.'
   },
   ATM: {
     id: 'ATM',
@@ -211,6 +213,15 @@ export const BLENDER_MODELS_REGISTRY: Record<BuiltinModelId, BlenderModelMeta> =
     relativePath: 'assets/models/y2krobo.glb',
     targetScale: 3.5,
     description: 'Droide bípedo estilizado estética Y2K modelado en 6 módulos desacoplables (brazos, manos, cabeza, cuello, torso, piernas) con juntas bioluminiscentes.'
+  },
+  FOUNTAIN: {
+    id: 'FOUNTAIN',
+    title: 'Fuente de Centro Comercial Muerto',
+    category: 'ArchViz & Escenografía Liminal',
+    fileName: 'mallfountain.glb',
+    relativePath: 'assets/models/mallfountain.glb',
+    targetScale: 3.2,
+    description: 'Fuente arquitectónica modular de centro comercial retro con brocal de piedra turquesa, pileta escalonada coral y columnas centrales PBR.'
   }
 };
 
@@ -898,6 +909,18 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       eye.rotation.x = Math.PI / 2;
       eye.name = 'Visor Óptico';
       group.add(eye);
+    } else if (type === 'FOUNTAIN') {
+      const basin = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.45, 3.2), tealAccentMat);
+      basin.name = 'Brocal Exterior Turquesa';
+      group.add(basin);
+      const tier = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.35, 2.0), tangerineMat);
+      tier.position.y = 0.35;
+      tier.name = 'Pileta Escalonada Coral';
+      group.add(tier);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.6, 0.45), darkChassisMat);
+      pillar.position.y = 1.1;
+      pillar.name = 'Columna Central Fuente';
+      group.add(pillar);
     }
 
     let realVerts = 0;
@@ -2443,7 +2466,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       MICROWAVE: t.inspectionBay.modelDescriptions.microwave,
       GARITA: t.inspectionBay.modelDescriptions.garita,
       ATM: t.inspectionBay.modelDescriptions.atm,
-      ROBOT: t.inspectionBay.modelDescriptions.robot
+      ROBOT: t.inspectionBay.modelDescriptions.robot,
+      FOUNTAIN: t.inspectionBay.modelDescriptions.fountain
     };
     return Object.values(BLENDER_MODELS_REGISTRY).map((meta) => ({
       id: meta.id,

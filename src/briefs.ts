@@ -34,7 +34,8 @@ export type BriefModelKey =
   | 'MICROWAVE'
   | 'GARITA'
   | 'ATM'
-  | 'ROBOT';
+  | 'ROBOT'
+  | 'FOUNTAIN';
 
 export interface ClientBriefScenario {
   id: ClientBriefId;
@@ -146,7 +147,7 @@ export const CLIENT_BRIEFS: readonly ClientBriefScenario[] = [
       labelEs: 'Brief ArchViz Web (Perfil Web Planner)',
       labelEn: 'ArchViz Web Brief (Web Planner Profile)'
     },
-    suggestedModelIds: ['FUSION_CORE', 'GARITA', 'ARCHVIZ']
+    suggestedModelIds: ['FUSION_CORE', 'GARITA', 'FOUNTAIN', 'ARCHVIZ']
   },
   {
     id: 'ar_product_twin',

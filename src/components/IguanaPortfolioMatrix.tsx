@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
-import { IguanaInspectionBay, BuiltinModelId, isBuiltinModelId } from './IguanaInspectionBay';
+import { IguanaInspectionBay, BuiltinModelId, isBuiltinModelId, resolveModelUrl } from './IguanaInspectionBay';
 import logoFull from '../assets/images/iguananetconcept-removebg-preview.png';
 import modaparfinalImg from '../assets/images/modaparfinal.png';
 import iguanaModelImg from '../assets/images/iguana_model_3d.png';
@@ -264,6 +264,46 @@ export const IguanaPortfolioMatrix: React.FC = () => {
       isExplosible: false
     },
     {
+      id: 'art-5',
+      title: t.catalog.artworks.art5.title,
+      category: t.catalog.artworks.art5.category,
+      modelTarget: 'MICROWAVE',
+      image: resolveModelUrl('assets/aistudio/Screenshot__1135__6b452a48.png'),
+      modelPath: 'assets/models/ftrmicrowave.glb',
+      isInspectable: true,
+      specs: {
+        triangles: '8,960 Tris',
+        vertices: '8,192 Verts',
+        textures: t.catalog.artworks.art5.textures,
+        pbrType: t.catalog.artworks.art5.lighting,
+        compression: 'DRACO v1.5.6 (glTF-Transform)'
+      },
+      description: t.catalog.artworks.art5.description,
+      tags: ['Sci-Fi', 'Electrodoméstico', 'Props', 'DRACO', 'PBR'],
+      filterCategories: ['ENSERES'],
+      isExplosible: false
+    },
+    {
+      id: 'art-6',
+      title: t.catalog.artworks.art6.title,
+      category: t.catalog.artworks.art6.category,
+      modelTarget: 'GARITA',
+      image: resolveModelUrl('assets/aistudio/Screenshot__1138__af1faa42.png'),
+      modelPath: 'assets/models/garita.glb',
+      isInspectable: true,
+      specs: {
+        triangles: '4,976 Tris',
+        vertices: '3,743 Verts',
+        textures: t.catalog.artworks.art6.textures,
+        pbrType: t.catalog.artworks.art6.lighting,
+        compression: 'DRACO v1.5.6 (Blender I/O)'
+      },
+      description: t.catalog.artworks.art6.description,
+      tags: ['Patrimonio', 'Garita', 'ArchViz', 'Clearcoat', 'Puerto Rico'],
+      filterCategories: ['ARQUITECTURA', 'HISTORICO'],
+      isExplosible: false
+    },
+    {
       id: 'art-7',
       title: t.catalog.artworks.art7.title,
       category: t.catalog.artworks.art7.category,
@@ -302,6 +342,26 @@ export const IguanaPortfolioMatrix: React.FC = () => {
       tags: ['Personaje', 'Robot', 'Y2K', 'Droide', 'Explosión Modular'],
       filterCategories: ['PERSONAJES'],
       isExplosible: true
+    },
+    {
+      id: 'art-9',
+      title: t.catalog.artworks.art9.title,
+      category: t.catalog.artworks.art9.category,
+      modelTarget: 'FOUNTAIN',
+      image: resolveModelUrl('assets/aistudio/Screenshot__1137__b1b55d1f.png'),
+      modelPath: 'assets/models/mallfountain.glb',
+      isInspectable: true,
+      specs: {
+        triangles: '844 Tris',
+        vertices: '1,087 Verts',
+        textures: t.catalog.artworks.art9.textures,
+        pbrType: t.catalog.artworks.art9.lighting,
+        compression: 'DRACO v1.5.6 (Blender I/O)'
+      },
+      description: t.catalog.artworks.art9.description,
+      tags: ['ArchViz', 'Dead Mall', 'Fuente', 'Liminal', 'DRACO'],
+      filterCategories: ['ARQUITECTURA'],
+      isExplosible: false
     }
   ];
 
@@ -317,8 +377,8 @@ export const IguanaPortfolioMatrix: React.FC = () => {
       id: 'ALL',
       labelEs: 'Todos los Props',
       labelEn: 'All Props',
-      subEs: 'Colección completa de 6 modelos 3D interactivos',
-      subEn: 'Complete collection of 6 interactive 3D models',
+      subEs: 'Colección completa de 9 modelos 3D interactivos',
+      subEn: 'Complete collection of 9 interactive 3D models',
       count: artworks.length
     },
     {
@@ -341,16 +401,16 @@ export const IguanaPortfolioMatrix: React.FC = () => {
       id: 'ARQUITECTURA',
       labelEs: '🏛️ Arquitectura',
       labelEn: '🏛️ Architecture',
-      subEs: 'Concepto de Apartamento Modular',
-      subEn: 'Modular Apartment Concept',
+      subEs: 'Apartamento Modular, Garita Histórica y Fuente Mall Muerto',
+      subEn: 'Modular Apartment, Historic Sentry Box & Dead Mall Fountain',
       count: artworks.filter((a) => a.filterCategories.includes('ARQUITECTURA')).length
     },
     {
       id: 'ENSERES',
       labelEs: '📟 Props de Enseres',
       labelEn: '📟 Appliances & Terminal',
-      subEs: 'Teléfono Inteligente y Terminal ATM',
-      subEn: 'Smartphone and ATM Terminal',
+      subEs: 'Teléfono Inteligente, Microondas Futurista y Terminal ATM',
+      subEn: 'Smartphone, Futuristic Microwave & ATM Terminal',
       count: artworks.filter((a) => a.filterCategories.includes('ENSERES')).length
     },
     {
@@ -365,8 +425,8 @@ export const IguanaPortfolioMatrix: React.FC = () => {
       id: 'HISTORICO',
       labelEs: '🏺 Props Históricos y Culturales',
       labelEn: '🏺 Historical & Cultural',
-      subEs: 'Plato Ceremonial Arqueológico',
-      subEn: 'Ceremonial Archaeological Dish',
+      subEs: 'Plato Ceremonial Arqueológico y Garita Histórica',
+      subEn: 'Ceremonial Archaeological Dish & Historic Sentry Box',
       count: artworks.filter((a) => a.filterCategories.includes('HISTORICO')).length
     }
   ];

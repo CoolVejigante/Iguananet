@@ -66,6 +66,7 @@ export interface Translations {
       garita: string;
       atm: string;
       robot: string;
+      fountain: string;
       upload: string;
     };
     controlsTitle: string;
@@ -211,6 +212,11 @@ export interface Translations {
         category: string;
         description: string;
       };
+      fountain: {
+        title: string;
+        category: string;
+        description: string;
+      };
     };
   };
   // Production Catalog
@@ -279,6 +285,13 @@ export interface Translations {
         textures: string;
         lighting: string;
       };
+      art9: {
+        title: string;
+        category: string;
+        description: string;
+        textures: string;
+        lighting: string;
+      };
     };
   };
   // Identity Hub & Manifesto
@@ -337,7 +350,9 @@ export const translationsMap: Record<Language, Translations> = {
       langSelectTitle: 'SELECCIONE IDIOMA DEL SISTEMA',
       langSelectSubtitle: 'Elija el idioma del sitio antes de cargar la animación secuencial y el motor 3D WebGL.',
       spanishTitle: 'ESPAÑOL',
+      spanishSubtitle: 'Castellano · Protocolo Primario',
       englishTitle: 'ENGLISH',
+      englishSubtitle: 'International English Protocol',
       bootSeq1: 'BOOT_SEQUENCE: PROTOCOLO OMNI-CANVAS 3D',
       bootSeq2: 'WEBGL 2.0 & MOTOR THREE.JS R186 INICIALIZADOS',
       bootSeq3: 'DRACO LOADER v1.5.6 (GOOGLE CDN) & ROOM ENVIRONMENT',
@@ -382,6 +397,7 @@ export const translationsMap: Record<Language, Translations> = {
         garita: 'Garita Histórica',
         atm: 'Terminal ATM',
         robot: 'Robot Y2K',
+        fountain: 'Fuente Mall Muerto',
         upload: 'Subir .GLB/.OBJ'
       },
       controlsTitle: '// CONTROLES DE VISUALIZACIÓN',
@@ -526,6 +542,11 @@ export const translationsMap: Record<Language, Translations> = {
           title: 'Robot Mecatrónico Y2K',
           category: 'Personaje & Droide Cibernético',
           description: 'Droide bípedo estilizado con estética Y2K modelado en 6 módulos desacoplables para despiece y articulaciones bioluminiscentes.'
+        },
+        fountain: {
+          title: 'Fuente de Centro Comercial Muerto',
+          category: 'ArchViz & Escenografía Liminal',
+          description: 'Fuente arquitectónica de plaza interior retro con borde pétreo turquesa, pileta escalonada coral y columnas centrales monolíticas PBR.'
         }
       }
     },
@@ -576,8 +597,8 @@ export const translationsMap: Record<Language, Translations> = {
         art6: {
           title: 'Garita Histórica Sci-Fi',
           category: 'Patrimonio Cultural & ArchViz Prop',
-          description: 'Inspirada en las emblemáticas garitas coloniales de Puerto Rico, reconstruida con cúpula biselada, aspilleras de vigilancia y acabado cerámico reflectante.',
-          textures: 'PBR (Albedo, Normal, Specular, Clearcoat, Emissive)',
+          description: 'Inspirada en las emblemáticas garitas coloniales de Puerto Rico, reconstruida con mampostería texturizada PBR, cúpula biselada y acabado clearcoat.',
+          textures: 'PBR 2K (BaseColor, Normal, Roughness, Clearcoat)',
           lighting: 'Clearcoat & Specular PBR'
         },
         art7: {
@@ -593,14 +614,20 @@ export const translationsMap: Record<Language, Translations> = {
           description: 'Droide bípedo estilizado con estética Y2K modelado en 6 módulos desacoplables independientes para vistas explosionadas, articulaciones bioluminiscentes y colores de vértice.',
           textures: 'PBR 4K (Albedo, Normal, Metallic, Roughness, Emissive)',
           lighting: 'PBR Dual-Vertex Color + Emissive'
+        },
+        art9: {
+          title: 'Fuente de Centro Comercial Muerto',
+          category: 'ArchViz & Escenografía Liminal',
+          description: 'Fuente ornamental de centro comercial nostálgico/liminal con brocal de piedra turquesa, pileta escalonada coral y obelisco de columnas metálicas PBR.',
+          textures: 'PBR 2K (BaseColor, Normal, Metallic-Roughness)',
+          lighting: 'PBR Metal/Roughness (DRACO)'
         }
       }
     },
     identityHub: {
-      location: '// HUMACAO, PUERTO RICO',
       role: '3D Artist & Visual Developer · Props, ArchViz & Retro-Industrial',
       manifestoBadge: '// MANIFIESTO PROFESIONAL Y PROPUESTA DE VALOR',
-      manifestoText: '"Soy Luis Casanova, y resuelvo la falta de inspección e optimización de objetos tridimensionales a través de un visor de auditoría mediante SGX System y Showcase."',
+      manifestoText: '"Soy Luis Casanova, y resuelvo la falta de inspección e optimización de objetos tridimensionales mediante SGX System y Showcase con un visor de auditoría."',
       connectivityBadge: '// RED DE CONECTIVIDAD & PORTAFOLIO EN VIVO',
       connectivitySub: 'ENLACES RETRO-ILUMINADOS',
       artstationSub: 'Galería de Props 3D & ArchViz',
@@ -694,6 +721,7 @@ export const translationsMap: Record<Language, Translations> = {
         garita: 'Historic Sentry Box',
         atm: 'ATM Terminal',
         robot: 'Y2K Robot',
+        fountain: 'Dead Mall Fountain',
         upload: 'Upload .GLB/.OBJ'
       },
       controlsTitle: '// DISPLAY CONTROLS',
@@ -838,6 +866,11 @@ export const translationsMap: Record<Language, Translations> = {
           title: 'Y2K Mechatronic Robot',
           category: 'Character & Cybernetic Droid',
           description: 'Stylized Y2K bipedal droid modeled in 6 detachable modules for exploded inspection, bioluminescent joints, and vertex colors.'
+        },
+        fountain: {
+          title: 'Dead Mall Fountain',
+          category: 'ArchViz & Liminal Scenery',
+          description: 'Retro indoor mall fountain prop with turquoise stone perimeter, stepped coral basin, and central metallic PBR pillars.'
         }
       }
     },
@@ -888,8 +921,8 @@ export const translationsMap: Record<Language, Translations> = {
         art6: {
           title: 'Historic Sci-Fi Sentry Box (Garita)',
           category: 'Cultural Heritage & ArchViz Prop',
-          description: 'Inspired by the iconic colonial sentry boxes of Puerto Rico, reconstructed with beveled dome, watch embrasures, and reflective ceramic finish.',
-          textures: 'PBR (Albedo, Normal, Specular, Clearcoat, Emissive)',
+          description: 'Inspired by the iconic colonial sentry boxes of Puerto Rico, rebuilt with weathered stone PBR textures, beveled dome, and clearcoat finish.',
+          textures: 'PBR 2K (BaseColor, Normal, Roughness, Clearcoat)',
           lighting: 'Clearcoat & Specular PBR'
         },
         art7: {
@@ -905,14 +938,20 @@ export const translationsMap: Record<Language, Translations> = {
           description: 'Stylized Y2K bipedal droid modeled in 6 independent detachable modules for exploded views, bioluminescent articulation joints, and vertex colors.',
           textures: 'PBR 4K (Albedo, Normal, Metallic, Roughness, Emissive)',
           lighting: 'PBR Dual-Vertex Color + Emissive'
+        },
+        art9: {
+          title: 'Dead Mall Fountain',
+          category: 'ArchViz & Liminal Scenery',
+          description: 'Nostalgic liminal mall atrium fountain featuring turquoise stone curbing, stepped coral water tier, and sleek dark metallic center columns.',
+          textures: 'PBR 2K (BaseColor, Normal, Metallic-Roughness)',
+          lighting: 'PBR Metal/Roughness (DRACO)'
         }
       }
     },
     identityHub: {
-      location: '// HUMACAO, PUERTO RICO',
       role: '3D Artist & Visual Developer · Props, ArchViz & Retro-Industrial',
       manifestoBadge: '// PROFESSIONAL MANIFESTO & VALUE PROPOSITION',
-      manifestoText: '"I am Luis Casanova, and through SGX System and Showcase, I address the lack of inspection and optimization for three-dimensional objects by providing an auditing viewer."',
+      manifestoText: '"I am Luis Casanova, and I address the lack of inspection and optimization for three-dimensional objects using the SGX System and Showcase, which includes an audit viewer."',
       connectivityBadge: '// CONNECTIVITY NETWORK & LIVE PORTFOLIO',
       connectivitySub: 'RETRO-ILLUMINATED LINKS',
       artstationSub: '3D Props & ArchViz Gallery',
