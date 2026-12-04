@@ -11,6 +11,7 @@ import React, { useState, useEffect } from 'react';
 import { Terminal, Shield, Zap, ChevronRight, Globe, Check } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage, Language, translationsMap } from '../context/LanguageContext';
+import { useQuality } from '../context/QualityContext';
 import logoCompact from '../assets/images/iguananetconcept-removebg-preview2.png';
 
 interface IguanaGatekeeperProps {
@@ -21,6 +22,7 @@ interface IguanaGatekeeperProps {
 
 export const IguanaGatekeeper: React.FC<IguanaGatekeeperProps> = ({ onEnter, isMuted, onToggleMute }) => {
   const { language, setLanguage, t } = useLanguage();
+  const { profile } = useQuality();
 
   // Screen phase: 'LANGUAGE_SELECT' | 'BOOT_SEQUENCE'
   const [screenPhase, setScreenPhase] = useState<'LANGUAGE_SELECT' | 'BOOT_SEQUENCE'>('LANGUAGE_SELECT');
@@ -88,24 +90,26 @@ export const IguanaGatekeeper: React.FC<IguanaGatekeeperProps> = ({ onEnter, isM
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#091218] text-slate-100 overflow-hidden transition-all duration-700 ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-start sm:justify-center bg-[#091218] text-slate-100 min-h-dvh-fallback overflow-y-auto overscroll-contain pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] transition-all duration-700 ${
         isWarping ? 'opacity-0 scale-105 pointer-events-none' : 'opacity-100 scale-100'
       }`}
     >
-      {/* Industrial CRT scanline effect */}
-      <div className="absolute inset-0 pointer-events-none industrial-grid opacity-30" />
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        <div className="w-full h-24 bg-gradient-to-b from-transparent via-[#99EEFF]/10 to-transparent animate-crt-scan" />
-      </div>
+      {/* Industrial CRT scanline effect (disabled under LOW quality tier) */}
+      <div className="fixed inset-0 pointer-events-none industrial-grid opacity-30" />
+      {profile.animatedScanlines && (
+        <div className="fixed inset-0 pointer-events-none overflow-hidden">
+          <div className="w-full h-24 bg-gradient-to-b from-transparent via-[#99EEFF]/10 to-transparent animate-crt-scan" />
+        </div>
+      )}
 
       {/* Radial vignette */}
-      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_center,transparent_40%,rgba(9,18,24,0.92)_90%)]" />
+      <div className="fixed inset-0 pointer-events-none bg-[radial-gradient(circle_at_center,transparent_40%,rgba(9,18,24,0.92)_90%)]" />
 
       {/* Main Terminal Gate Container */}
-      <div className="relative z-10 w-full max-w-3xl mx-4 p-6 sm:p-10 bg-[#162937]/95 backdrop-blur-xl border border-[#99EEFF]/30 clip-chamfer-45 shadow-[0_0_60px_rgba(36,65,86,0.8)] flex flex-col space-y-6">
+      <div className="relative z-10 w-full max-w-3xl my-auto p-4 sm:p-10 bg-[#162937]/95 backdrop-blur-xl border border-[#99EEFF]/30 clip-chamfer-45 shadow-[0_0_60px_rgba(36,65,86,0.8)] flex flex-col space-y-4 sm:space-y-6 min-w-0">
         {/* Top Terminal Status Header */}
-        <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#99EEFF]/20 text-xs gap-3">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between pb-3 sm:pb-4 border-b border-[#99EEFF]/20 text-xs gap-2 sm:gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <img
               src={logoCompact}
               alt="IguanaNet Logo"
@@ -117,13 +121,14 @@ export const IguanaGatekeeper: React.FC<IguanaGatekeeperProps> = ({ onEnter, isM
             </span>
           </div>
 
-          <div className="flex items-center gap-3 font-mono-telemetry text-[11px] text-slate-400">
+          <div className="flex items-center gap-2 sm:gap-3 font-mono-telemetry text-[11px] text-slate-400">
             <span className="px-2 py-0.5 rounded bg-[#244156] border border-[#99EEFF]/30 text-[#99EEFF] hidden sm:inline">
               {t.gatekeeper.artistBadge}
             </span>
             <button
+              type="button"
               onClick={onToggleMute}
-              className="text-slate-400 hover:text-white transition-colors"
+              className="min-h-[44px] px-3 rounded border border-[#99EEFF]/25 bg-[#0e1b24]/70 text-slate-300 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
               title="Audio Toggle"
             >
               {isMuted ? t.gatekeeper.audioOff : t.gatekeeper.audioOn}
@@ -258,27 +263,32 @@ export const IguanaGatekeeper: React.FC<IguanaGatekeeperProps> = ({ onEnter, isM
             </div>
 
             {/* Centerpiece Manifesto with Typewriter */}
-            <div className="py-4 sm:py-6 flex flex-col items-center justify-center text-center space-y-3">
-              <div className="flex items-center gap-2">
+            <div className="py-2 sm:py-6 flex flex-col items-center justify-center text-center space-y-3">
+              <div className="flex flex-wrap items-center justify-center gap-2">
                 <span className="text-xs uppercase tracking-widest font-mono-telemetry text-[#F57E00]">
                   {t.gatekeeper.manifestoLabel}
                 </span>
                 <button
+                  type="button"
                   onClick={() => {
                     soundEngine.playClickSound();
                     setScreenPhase('LANGUAGE_SELECT');
                   }}
-                  className="text-[10px] font-mono-telemetry text-slate-400 hover:text-[#99EEFF] underline transition-colors ml-2"
+                  className="min-h-[44px] px-3 inline-flex items-center text-[11px] font-mono-telemetry text-slate-300 hover:text-[#99EEFF] underline transition-colors cursor-pointer"
                 >
                   [{language.toUpperCase()} · Cambiar / Change]
                 </button>
               </div>
 
-              <h1 className="text-2xl sm:text-4xl font-heading font-black tracking-wide text-white min-h-[52px] sm:min-h-[64px] flex items-center justify-center">
+              <h1 className="text-xl sm:text-4xl font-heading font-black tracking-wide text-white min-h-[48px] sm:min-h-[64px] flex items-center justify-center">
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-[#99EEFF] to-[#F57E00]">
                   {typedText}
                 </span>
-                <span className="inline-block w-2 sm:w-3 h-6 sm:h-9 ml-1 bg-[#F57E00] animate-terminal-cursor" />
+                <span
+                  className={`inline-block w-2 sm:w-3 h-6 sm:h-9 ml-1 bg-[#F57E00] ${
+                    profile.animatedScanlines ? 'animate-terminal-cursor' : ''
+                  }`}
+                />
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed font-sans">
                 {t.gatekeeper.manifestoSubtitle}
@@ -288,16 +298,17 @@ export const IguanaGatekeeper: React.FC<IguanaGatekeeperProps> = ({ onEnter, isM
             {/* Tactical Access Button */}
             <div className="pt-2 flex flex-col items-center justify-center space-y-3">
               <button
+                type="button"
                 onClick={handleAccess}
-                className={`group relative px-6 sm:px-10 py-3.5 sm:py-4 bg-gradient-to-r from-[#244156] via-[#162937] to-[#244156] hover:from-[#1b3243] hover:to-[#2e526d] text-[#99EEFF] border-2 border-[#99EEFF] clip-chamfer-45 font-heading font-bold text-sm sm:text-base tracking-widest shadow-[0_0_30px_rgba(153,238,255,0.4)] hover:shadow-[0_0_50px_rgba(153,238,255,0.7)] transition-all duration-300 transform active:scale-95 ${
+                className={`group relative w-full sm:w-auto min-h-[48px] px-5 sm:px-10 py-3.5 sm:py-4 bg-gradient-to-r from-[#244156] via-[#162937] to-[#244156] hover:from-[#1b3243] hover:to-[#2e526d] text-[#99EEFF] border-2 border-[#99EEFF] clip-chamfer-45 font-heading font-bold text-sm sm:text-base tracking-widest shadow-[0_0_30px_rgba(153,238,255,0.4)] hover:shadow-[0_0_50px_rgba(153,238,255,0.7)] transition-all duration-300 transform active:scale-95 cursor-pointer flex items-center justify-center ${
                   isWarping ? 'animate-pulse' : ''
                 }`}
               >
                 <div className="absolute inset-0 bg-[#99EEFF]/10 opacity-0 group-hover:opacity-100 transition-opacity clip-chamfer-45" />
-                <span className="relative z-10 flex items-center gap-3">
-                  <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-[#F57E00] group-hover:rotate-12 transition-transform" />
+                <span className="relative z-10 flex items-center justify-center gap-3">
+                  <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-[#F57E00] group-hover:rotate-12 transition-transform shrink-0" />
                   <span>{t.gatekeeper.accessBtn}</span>
-                  <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-[#99EEFF] group-hover:translate-x-1 transition-transform" />
+                  <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-[#99EEFF] group-hover:translate-x-1 transition-transform shrink-0" />
                 </span>
               </button>
 

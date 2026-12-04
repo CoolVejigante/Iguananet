@@ -7,9 +7,57 @@
 
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { IS_DEBUG_MODE, pushVoidDebugSnapshot } from '../debug/debugTelemetry';
 
-export const IguanaVoidCanvas: React.FC = () => {
+export interface IguanaVoidCanvasProps {
+  maxPixelRatio?: number;
+  particleCount?: number;
+}
+
+const MAX_VOID_PARTICLES = 240;
+
+export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
+  maxPixelRatio = 1.5,
+  particleCount = MAX_VOID_PARTICLES
+}) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const dynamicRefs = useRef<{
+    renderer: THREE.WebGLRenderer | null;
+    particleGeo: THREE.BufferGeometry | null;
+    maxPixelRatio: number;
+    particleCount: number;
+    emitVoidDebug: (() => void) | null;
+  }>({
+    renderer: null,
+    particleGeo: null,
+    maxPixelRatio,
+    particleCount,
+    emitVoidDebug: null
+  });
+
+  dynamicRefs.current.maxPixelRatio = maxPixelRatio;
+  dynamicRefs.current.particleCount = Math.max(0, Math.min(MAX_VOID_PARTICLES, particleCount));
+
+  useEffect(() => {
+    const renderer = dynamicRefs.current.renderer;
+    const container = mountRef.current;
+    if (renderer && container) {
+      const nextPr = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+      if (renderer.getPixelRatio() !== nextPr) {
+        renderer.setPixelRatio(nextPr);
+        const w = container.clientWidth || window.innerWidth;
+        const h = container.clientHeight || window.innerHeight;
+        if (w > 0 && h > 0) {
+          renderer.setSize(w, h);
+        }
+        dynamicRefs.current.emitVoidDebug?.();
+      }
+    }
+    const geo = dynamicRefs.current.particleGeo;
+    if (geo) {
+      geo.setDrawRange(0, Math.max(0, Math.min(MAX_VOID_PARTICLES, particleCount)));
+    }
+  }, [maxPixelRatio, particleCount]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -28,6 +76,43 @@ export const IguanaVoidCanvas: React.FC = () => {
     camera.lookAt(0, 0, 0);
 
     let renderer: THREE.WebGLRenderer | null = null;
+    let voidLostCount = 0;
+    let voidRestoredCount = 0;
+    let isVoidLost = false;
+
+    const emitVoidDebug = () => {
+      if (!IS_DEBUG_MODE || !renderer) return;
+      pushVoidDebugSnapshot({
+        devicePixelRatio:
+          typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+            ? window.devicePixelRatio
+            : 1,
+        appliedPixelRatio: renderer.getPixelRatio(),
+        canvasWidthPx: renderer.domElement.width,
+        canvasHeightPx: renderer.domElement.height,
+        contextLostCount: voidLostCount,
+        contextRestoredCount: voidRestoredCount,
+        isContextLost: isVoidLost,
+        updatedAtMs: performance.now()
+      });
+    };
+
+    const handleVoidContextLost = (e: Event) => {
+      e.preventDefault();
+      console.warn('IguanaVoidCanvas: WebGL context lost.');
+      if (IS_DEBUG_MODE) {
+        voidLostCount += 1;
+        isVoidLost = true;
+        emitVoidDebug();
+      }
+    };
+
+    const handleVoidContextRestored = () => {
+      voidRestoredCount += 1;
+      isVoidLost = false;
+      emitVoidDebug();
+    };
+
     try {
       renderer = new THREE.WebGLRenderer({
         powerPreference: 'high-performance',
@@ -35,17 +120,22 @@ export const IguanaVoidCanvas: React.FC = () => {
         alpha: false
       });
       renderer.setSize(width, height);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+      renderer.setPixelRatio(
+        Math.min(window.devicePixelRatio || 1, dynamicRefs.current.maxPixelRatio)
+      );
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.0;
 
-      renderer.domElement.addEventListener('webglcontextlost', (e) => {
-        e.preventDefault();
-        console.warn('IguanaVoidCanvas: WebGL context lost.');
-      });
+      renderer.domElement.addEventListener('webglcontextlost', handleVoidContextLost);
+      if (IS_DEBUG_MODE) {
+        renderer.domElement.addEventListener('webglcontextrestored', handleVoidContextRestored);
+      }
 
       container.appendChild(renderer.domElement);
+      dynamicRefs.current.renderer = renderer;
+      dynamicRefs.current.emitVoidDebug = emitVoidDebug;
+      emitVoidDebug();
     } catch (err) {
       console.warn('IguanaVoidCanvas: WebGLRenderer unavailable. Falling back gracefully.', err);
       return;
@@ -62,15 +152,14 @@ export const IguanaVoidCanvas: React.FC = () => {
     scene.add(ceilingGrid);
 
     // 4. Floating Cyber Constellation (Instanced Geometry / Particles)
-    const particleCount = 240;
     const particleGeo = new THREE.BufferGeometry();
-    const positions = new Float32Array(particleCount * 3);
-    const colors = new Float32Array(particleCount * 3);
+    const positions = new Float32Array(MAX_VOID_PARTICLES * 3);
+    const colors = new Float32Array(MAX_VOID_PARTICLES * 3);
 
     const tealColor = new THREE.Color(0x99eeff);
     const tangerineColor = new THREE.Color(0xf57e00);
 
-    for (let i = 0; i < particleCount; i++) {
+    for (let i = 0; i < MAX_VOID_PARTICLES; i++) {
       const i3 = i * 3;
       positions[i3] = (Math.random() - 0.5) * 50;
       positions[i3 + 1] = (Math.random() - 0.5) * 24;
@@ -84,6 +173,8 @@ export const IguanaVoidCanvas: React.FC = () => {
 
     particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     particleGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    particleGeo.setDrawRange(0, dynamicRefs.current.particleCount);
+    dynamicRefs.current.particleGeo = particleGeo;
 
     // Procedural glowing circular particle texture
     const canvas = document.createElement('canvas');
@@ -141,11 +232,17 @@ export const IguanaVoidCanvas: React.FC = () => {
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
 
-    // 6. Animation loop with exponential damping (Zero GC)
-    let animId: number;
-    let clock = new THREE.Clock();
+    // 6. Animation loop with exponential damping (Zero GC) + pause when tab hidden
+    let animId = 0;
+    let isDisposed = false;
+    const clock = new THREE.Clock();
 
     const animate = () => {
+      if (isDisposed || (typeof document !== 'undefined' && document.hidden)) {
+        animId = 0;
+        return;
+      }
+
       const delta = clock.getDelta();
       const elapsed = clock.getElapsedTime();
 
@@ -164,6 +261,20 @@ export const IguanaVoidCanvas: React.FC = () => {
     };
     animId = requestAnimationFrame(animate);
 
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        if (animId !== 0) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+      } else if (!isDisposed && animId === 0) {
+        clock.getDelta();
+        animId = requestAnimationFrame(animate);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     // Resize handling
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -172,21 +283,32 @@ export const IguanaVoidCanvas: React.FC = () => {
           camera.aspect = cr.width / cr.height;
           camera.updateProjectionMatrix();
           renderer.setSize(cr.width, cr.height);
+          emitVoidDebug();
         }
       }
     });
     resizeObserver.observe(container);
 
     return () => {
-      cancelAnimationFrame(animId);
+      isDisposed = true;
+      if (animId !== 0) cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       resizeObserver.disconnect();
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('scroll', handleScroll);
+
+      dynamicRefs.current.renderer = null;
+      dynamicRefs.current.particleGeo = null;
+      dynamicRefs.current.emitVoidDebug = null;
 
       particleGeo.dispose();
       particleMat.dispose();
       particleTexture.dispose();
       if (renderer) {
+        renderer.domElement.removeEventListener('webglcontextlost', handleVoidContextLost);
+        if (IS_DEBUG_MODE) {
+          renderer.domElement.removeEventListener('webglcontextrestored', handleVoidContextRestored);
+        }
         try {
           renderer.forceContextLoss();
           renderer.dispose();
@@ -209,3 +331,5 @@ export const IguanaVoidCanvas: React.FC = () => {
     />
   );
 };
+
+export default IguanaVoidCanvas;

@@ -51,6 +51,14 @@ export interface Translations {
     langToggleTooltip: string;
     briefBtn: string;
     briefTooltip: string;
+    qualityBtn: string;
+    qualityMenuTitle: string;
+    qualityAuto: string;
+    qualityHigh: string;
+    qualityMedium: string;
+    qualityLow: string;
+    qualityManualActive: string;
+    qualityAutoActive: string;
   };
   // Inspection Bay (3D WebGL Viewer)
   inspectionBay: {
@@ -171,6 +179,14 @@ export interface Translations {
     dragDropPrompt: string;
     orBrowse: string;
     loadingModel: string;
+    preloadHint: string;
+    preloadLoadBtn: string;
+    preloadZeroBytes: string;
+    heavyConfirmPrefix: string;
+    heavyConfirmSuffix: string;
+    heavyConfirmQuestion: string;
+    heavyLoadBtn: string;
+    heavyCancelBtn: string;
     modelDescriptions: {
       terminal: {
         title: string;
@@ -296,7 +312,7 @@ export interface Translations {
   };
   // Identity Hub & Manifesto
   identityHub: {
-    location: string;
+    location?: string;
     role: string;
     manifestoBadge: string;
     manifestoText: string;
@@ -382,7 +398,15 @@ export const translationsMap: Record<Language, Translations> = {
       stageTooltipEnter: 'Modo Escenario Completo [F]',
       langToggleTooltip: 'Alternar idioma (ES / EN)',
       briefBtn: 'BRIEF',
-      briefTooltip: 'Abrir Modo Brief del Cliente (Escenarios Ficticios)'
+      briefTooltip: 'Abrir Modo Brief del Cliente (Escenarios Ficticios)',
+      qualityBtn: 'CALIDAD',
+      qualityMenuTitle: 'PERFIL DE RENDERIZADO',
+      qualityAuto: 'Automático',
+      qualityHigh: 'Alto',
+      qualityMedium: 'Medio',
+      qualityLow: 'Bajo',
+      qualityManualActive: 'Manual (automático desactivado)',
+      qualityAutoActive: 'Automático con histéresis'
     },
     inspectionBay: {
       badge: '// VISOR 3D WEBGL DE ALTA FIDELIDAD',
@@ -502,6 +526,14 @@ export const translationsMap: Record<Language, Translations> = {
       dragDropPrompt: 'Arrastra tu archivo .GLB, .GLTF o .OBJ aquí',
       orBrowse: 'o haz clic para explorar en tu equipo',
       loadingModel: 'Cargando modelo 3D y decodificando DRACO...',
+      preloadHint: 'Carga bajo demanda activa · Ningún .glb se descarga hasta que lo pidas.',
+      preloadLoadBtn: 'CARGAR MODELO 3D',
+      preloadZeroBytes: '0 B descargados',
+      heavyConfirmPrefix: 'Este modelo pesa',
+      heavyConfirmSuffix: '¿Cargar?',
+      heavyConfirmQuestion: 'Recomendado en Wi-Fi o dispositivo con buena memoria gráfica.',
+      heavyLoadBtn: 'Cargar modelo',
+      heavyCancelBtn: 'Cancelar',
       modelDescriptions: {
         terminal: {
           title: 'Teléfono Inteligente',
@@ -706,7 +738,15 @@ export const translationsMap: Record<Language, Translations> = {
       stageTooltipEnter: 'Fullscreen Stage Mode [F]',
       langToggleTooltip: 'Toggle language (ES / EN)',
       briefBtn: 'BRIEF',
-      briefTooltip: 'Open Client Brief Mode (Fictional Scenarios)'
+      briefTooltip: 'Open Client Brief Mode (Fictional Scenarios)',
+      qualityBtn: 'QUALITY',
+      qualityMenuTitle: 'RENDER QUALITY PROFILE',
+      qualityAuto: 'Automatic',
+      qualityHigh: 'High',
+      qualityMedium: 'Medium',
+      qualityLow: 'Low',
+      qualityManualActive: 'Manual (auto disabled)',
+      qualityAutoActive: 'Automatic with hysteresis'
     },
     inspectionBay: {
       badge: '// HIGH-FIDELITY WEBGL 3D VIEWER',
@@ -826,6 +866,14 @@ export const translationsMap: Record<Language, Translations> = {
       dragDropPrompt: 'Drag & drop your .GLB, .GLTF, or .OBJ file here',
       orBrowse: 'or click to browse your files',
       loadingModel: 'Loading 3D model and decoding DRACO...',
+      preloadHint: 'On-demand loading active · No .glb downloads until you request it.',
+      preloadLoadBtn: 'LOAD 3D MODEL',
+      preloadZeroBytes: '0 B downloaded',
+      heavyConfirmPrefix: 'This model is',
+      heavyConfirmSuffix: 'Load anyway?',
+      heavyConfirmQuestion: 'Recommended on Wi-Fi or capable mobile GPU.',
+      heavyLoadBtn: 'Load model',
+      heavyCancelBtn: 'Cancel',
       modelDescriptions: {
         terminal: {
           title: 'Smartphone',

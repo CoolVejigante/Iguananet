@@ -10,7 +10,7 @@
  * Full bilingual support (ES / EN) via useLanguage().
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import {
   Layers,
   Box,
@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
-import { IguanaInspectionBay, BuiltinModelId, isBuiltinModelId, resolveModelUrl } from './IguanaInspectionBay';
+import { BuiltinModelId, isBuiltinModelId, resolveModelUrl } from '../models/registry';
 import logoFull from '../assets/images/iguananetconcept-removebg-preview.png';
 import modaparfinalImg from '../assets/images/modaparfinal.png';
 import iguanaModelImg from '../assets/images/iguana_model_3d.png';
@@ -45,6 +45,8 @@ import platoArqueologicoImg from '../assets/images/plato_arqueologico.png';
 import telefonoInteligenteImg from '../assets/images/telefono_inteligente.png';
 import robotImg from '../assets/images/robot_render.png';
 import atmTicketMachineImg from '../assets/images/atm_ticket_machine_render.png';
+
+const IguanaInspectionBay = React.lazy(() => import('./IguanaInspectionBay'));
 
 export type FilterCategoryId =
   | 'ALL'
@@ -102,19 +104,19 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
       className="relative w-full h-44 sm:h-52 overflow-hidden rounded-md border border-[#99EEFF]/25 transition-all bg-gradient-to-b from-[#0b1720] to-[#162937] flex flex-col items-center justify-center p-4 select-none group/thumb shadow-inner"
     >
       {/* CAD Blueprint grid background */}
-      <div
-        className="absolute inset-0 opacity-20 group-hover/thumb:opacity-35 transition-opacity"
-        style={{
-          backgroundImage: `
-            linear-gradient(to right, rgba(153, 238, 255, 0.2) 1px, transparent 1px),
-            linear-gradient(to bottom, rgba(153, 238, 255, 0.2) 1px, transparent 1px)
-          `,
-          backgroundSize: '18px 18px'
-        }}
-      />
+        <div
+          className="absolute inset-0 opacity-20 [@media(hover:hover)]:group-hover/thumb:opacity-35 transition-opacity"
+          style={{
+            backgroundImage: `
+              linear-gradient(to right, rgba(153, 238, 255, 0.2) 1px, transparent 1px),
+              linear-gradient(to bottom, rgba(153, 238, 255, 0.2) 1px, transparent 1px)
+            `,
+            backgroundSize: '18px 18px'
+          }}
+        />
 
       {/* Holographic Scanline sweep */}
-      <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#99EEFF]/10 to-transparent opacity-0 group-hover/thumb:opacity-100 transition-opacity pointer-events-none animate-pulse" />
+      <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#99EEFF]/10 to-transparent opacity-0 [@media(hover:hover)]:group-hover/thumb:opacity-100 transition-opacity pointer-events-none animate-pulse" />
 
       {/* Corner HUD reticles */}
       <div className="absolute top-2 left-2 w-2.5 h-2.5 border-t-2 border-l-2 border-[#99EEFF]" />
@@ -124,7 +126,7 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
 
       {/* Holographic Wireframe 3D Isometric Mesh Icon */}
       <div className="relative z-10 flex flex-col items-center justify-center space-y-2">
-        <div className="relative p-3 rounded-xl bg-[#244156]/60 border border-[#99EEFF]/35 group-hover/thumb:border-[#99EEFF] group-hover/thumb:shadow-[0_0_20px_rgba(153,238,255,0.45)] transition-all">
+        <div className="relative p-3 rounded-xl bg-[#244156]/60 border border-[#99EEFF]/35 [@media(hover:hover)]:group-hover/thumb:border-[#99EEFF] [@media(hover:hover)]:group-hover/thumb:shadow-[0_0_20px_rgba(153,238,255,0.45)] transition-all">
           <svg className="w-12 h-12 text-[#99EEFF]" viewBox="0 0 48 48" fill="none">
             {/* Isometric 3D Wireframe Cube Projection */}
             <polygon points="24,4 44,14 44,34 24,44 4,34 4,14" strokeWidth="1.5" stroke="currentColor" fill="rgba(153,238,255,0.08)" />
@@ -139,7 +141,7 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
         </div>
 
         <div className="text-center space-y-0.5">
-          <div className="text-[11px] font-heading font-bold text-white tracking-wide group-hover/thumb:text-[#99EEFF] transition-colors">
+          <div className="text-[11px] font-heading font-bold text-white [@media(hover:hover)]:group-hover/thumb:text-[#99EEFF] transition-colors">
             {title}
           </div>
           <div className="text-[9px] font-mono-telemetry text-slate-300 tracking-widest uppercase">
@@ -165,7 +167,13 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
   );
 };
 
-export const IguanaPortfolioMatrix: React.FC = () => {
+interface IguanaPortfolioMatrixProps {
+  isStageMode?: boolean;
+}
+
+export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
+  isStageMode = false
+}) => {
   const { t, language } = useLanguage();
   const [selectedInspectModel, setSelectedInspectModel] = useState<BuiltinModelId>(() => {
     if (typeof window !== 'undefined') {
@@ -174,6 +182,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
     }
     return 'TERMINAL';
   });
+  const [inspectRequestSeq, setInspectRequestSeq] = useState<number>(0);
   const [isCatalogExpanded, setIsCatalogExpanded] = useState<boolean>(true);
   const [selectedFilter, setSelectedFilter] = useState<FilterCategoryId>('ALL');
 
@@ -441,6 +450,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
   const handleInspectArtwork = (target: BuiltinModelId) => {
     soundEngine.playClickSound();
     setSelectedInspectModel(target);
+    setInspectRequestSeq((prev) => prev + 1);
     const bayEl = document.getElementById('inspection-bay');
     if (bayEl) {
       bayEl.scrollIntoView({ behavior: 'smooth' });
@@ -448,17 +458,37 @@ export const IguanaPortfolioMatrix: React.FC = () => {
   };
 
   return (
-    <div className="relative z-10 w-full min-h-screen text-slate-100 flex flex-col pb-24 overflow-x-hidden">
-      {/* SECTION 1: Inspection Bay (Interactive 3D WebGL Canvas) */}
-      <section className="w-full pt-16 sm:pt-20 pb-4">
-        <IguanaInspectionBay
-          initialModel={selectedInspectModel}
-          onModelChange={setSelectedInspectModel}
-        />
+    <div
+      className={`relative z-10 w-full min-h-dvh-fallback text-slate-100 flex flex-col overflow-x-hidden ${
+        isStageMode
+          ? 'pb-0'
+          : 'pb-[max(6rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]'
+      }`}
+    >
+      {/* SECTION 1: Inspection Bay (Interactive 3D WebGL Canvas, loaded via import()) */}
+      <section className={`w-full ${isStageMode ? 'pt-0 pb-0' : 'pt-16 sm:pt-20 pb-4'}`}>
+        <Suspense
+          fallback={
+            <div className="w-full min-h-[60dvh] bg-[#162937]/90 border-y border-[#99EEFF]/30 flex flex-col items-center justify-center gap-2 p-6 font-mono-telemetry text-xs text-[#99EEFF]">
+              <span>
+                {language === 'es'
+                  ? 'Inicializando módulo del Visor 3D...'
+                  : 'Initializing 3D Viewer module...'}
+              </span>
+            </div>
+          }
+        >
+          <IguanaInspectionBay
+            initialModel={selectedInspectModel}
+            inspectRequestSeq={inspectRequestSeq}
+            onModelChange={setSelectedInspectModel}
+            isStageMode={isStageMode}
+          />
+        </Suspense>
       </section>
 
       {/* SECTION 2: Catálogo de Producción (Obras Previas & Props) */}
-      <section id="catalogo-produccion" className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-6">
+      <section id="catalogo-produccion" className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-6 pb-12 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#99EEFF]/20">
           <div>
             <div className="flex items-center gap-2">
@@ -485,7 +515,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                 soundEngine.playClickSound();
                 setIsCatalogExpanded((prev) => !prev);
               }}
-              className="px-3.5 py-1.5 bg-[#244156] hover:bg-[#1f384c] border border-[#99EEFF]/40 hover:border-[#99EEFF] text-[#99EEFF] hover:text-white rounded text-xs font-mono-telemetry font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer select-none"
+              className="min-h-[44px] px-3.5 py-2 bg-[#244156] hover:bg-[#1f384c] border border-[#99EEFF]/40 hover:border-[#99EEFF] text-[#99EEFF] hover:text-white rounded text-xs font-mono-telemetry font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer select-none"
               title={isCatalogExpanded ? (language === 'es' ? 'Ocultar catálogo' : 'Collapse catalog') : (language === 'es' ? 'Mostrar catálogo' : 'Expand catalog')}
             >
               <span>
@@ -509,10 +539,10 @@ export const IguanaPortfolioMatrix: React.FC = () => {
         {isCatalogExpanded && (
           <div className="space-y-6">
             {/* Filter Navigation Bar */}
-            <div className="p-3.5 sm:p-4 bg-[#0e1b24]/90 border border-[#99EEFF]/25 rounded-lg space-y-3 shadow-md">
+            <div className="p-3 sm:p-4 bg-[#0e1b24]/90 border border-[#99EEFF]/25 rounded-lg space-y-3 shadow-md">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 text-slate-300 font-mono-telemetry">
-                  <Filter className="w-3.5 h-3.5 text-[#F57E00]" />
+                  <Filter className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
                   <span className="text-white font-bold uppercase text-[11px] tracking-wide">
                     {language === 'es'
                       ? 'FILTRAR POR CATEGORÍA & MECÁNICA 3D:'
@@ -528,8 +558,8 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                 </span>
               </div>
 
-              {/* Category Filter Pills */}
-              <div className="flex flex-wrap gap-2">
+              {/* Category Filter Pills (horizontal scroll on mobile, wrap on >=sm) */}
+              <div className="flex flex-nowrap sm:flex-wrap gap-2 overflow-x-auto sm:overflow-visible no-scrollbar touch-pan-x pb-1 sm:pb-0 -mx-1 px-1">
                 {filterOptions.map((opt) => {
                   const isActive = selectedFilter === opt.id;
                   return (
@@ -539,7 +569,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                         soundEngine.playClickSound();
                         setSelectedFilter(opt.id);
                       }}
-                      className={`px-3 py-1.5 rounded text-xs font-mono-telemetry border transition-all flex items-center gap-2 cursor-pointer ${
+                      className={`min-h-[44px] px-3 py-2 rounded text-xs font-mono-telemetry border transition-all flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
                         isActive
                           ? 'bg-[#F57E00] text-black font-bold border-[#F57E00] shadow-[0_0_12px_rgba(245,126,0,0.4)]'
                           : 'bg-[#162937] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF] hover:text-white'
@@ -561,7 +591,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
               {/* Selected Filter Subtitle Helper */}
               {selectedFilter !== 'ALL' && (
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-telemetry text-slate-400 border-t border-[#99EEFF]/15">
-                  <span>
+                  <span className="min-w-0">
                     {language === 'es' ? 'Categoría activa: ' : 'Active category: '}
                     <strong className="text-[#99EEFF]">
                       {language === 'es'
@@ -578,7 +608,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                       soundEngine.playClickSound();
                       setSelectedFilter('ALL');
                     }}
-                    className="text-[#F57E00] hover:underline text-[10px] cursor-pointer"
+                    className="min-h-[44px] px-2.5 py-2 inline-flex items-center text-[#F57E00] hover:underline text-xs cursor-pointer shrink-0"
                   >
                     [{language === 'es' ? 'VER TODOS LOS PROPS' : 'VIEW ALL PROPS'}]
                   </button>
@@ -586,19 +616,19 @@ export const IguanaPortfolioMatrix: React.FC = () => {
               )}
             </div>
 
-            {/* Models Grid */}
+            {/* Models Grid (1 column on < 768px, 2 columns on >= 768px) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {filteredArtworks.map((art) => (
                 <div
                   key={art.id}
-                  className="p-5 sm:p-6 bg-[#162937]/90 border border-[#99EEFF]/25 hover:border-[#99EEFF] clip-chamfer-45 transition-all duration-300 space-y-4 shadow-xl group"
+                  className="min-w-0 p-4 sm:p-6 bg-[#162937]/90 border border-[#99EEFF]/25 [@media(hover:hover)]:hover:border-[#99EEFF] clip-chamfer-45 transition-all duration-300 space-y-4 shadow-xl group"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[11px] font-mono-telemetry text-[#99EEFF] uppercase">
+                  <div className="flex items-start justify-between gap-2 flex-wrap">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[11px] font-mono-telemetry text-[#99EEFF] uppercase block">
                         {art.category}
                       </span>
-                      <h3 className="text-lg font-heading font-bold text-white group-hover:text-[#99EEFF] transition-colors">
+                      <h3 className="text-lg font-heading font-bold text-white [@media(hover:hover)]:group-hover:text-[#99EEFF] transition-colors break-words">
                         {art.title}
                       </h3>
                     </div>
@@ -623,11 +653,11 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                   </div>
 
                   {art.image ? (
-                    <div className="relative w-full h-48 sm:h-56 overflow-hidden rounded-md border border-[#99EEFF]/25 group-hover:border-[#99EEFF]/50 transition-all bg-[#0a1219] shadow-inner select-none">
+                    <div className="relative w-full h-48 sm:h-56 overflow-hidden rounded-md border border-[#99EEFF]/25 [@media(hover:hover)]:group-hover:border-[#99EEFF]/50 transition-all bg-[#0a1219] shadow-inner select-none">
                       <img
                         src={art.image}
                         alt={art.title}
-                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-cover object-center [@media(hover:hover)]:group-hover:scale-105 transition-transform duration-500"
                         loading="lazy"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#162937]/80 via-transparent to-transparent pointer-events-none" />
@@ -675,7 +705,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                       <span className="text-slate-500 block text-[10px]">{t.catalog.specsCompression}</span>
                       <span className="text-emerald-400">{art.specs.compression}</span>
                     </div>
-                    <div className="col-span-2 pt-1 border-t border-[#99EEFF]/10 flex items-center justify-between text-[10px]">
+                    <div className="col-span-2 pt-1 border-t border-[#99EEFF]/10 flex flex-wrap items-center justify-between gap-1 text-[10px]">
                       <span className="text-slate-400">{language === 'es' ? 'Estado en Entorno 3D:' : '3D Environment Status:'}</span>
                       <span className="text-emerald-400 font-bold flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
@@ -685,8 +715,8 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                   </div>
 
                   {/* Action button: Test in Inspection Bay */}
-                  <div className="flex items-center justify-between pt-2">
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center justify-between flex-wrap gap-3 pt-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                       {art.tags.map((tag) => (
                         <span
                           key={tag}
@@ -699,7 +729,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
 
                     <button
                       onClick={() => handleInspectArtwork(art.modelTarget)}
-                      className="px-3.5 py-1.5 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center gap-1.5 transition-all shadow-md group-hover:shadow-[0_0_15px_rgba(153,238,255,0.6)] cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center gap-1.5 transition-all shadow-md [@media(hover:hover)]:group-hover:shadow-[0_0_15px_rgba(153,238,255,0.6)] shrink-0 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5 text-black" />
                       <span>{t.catalog.inspectBtn}</span>
@@ -710,7 +740,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
             </div>
 
             {filteredArtworks.length === 0 && (
-              <div className="p-12 text-center bg-[#0e1b24]/60 border border-[#99EEFF]/20 rounded-lg space-y-3">
+              <div className="p-8 sm:p-12 text-center bg-[#0e1b24]/60 border border-[#99EEFF]/20 rounded-lg space-y-3">
                 <Box className="w-8 h-8 text-slate-500 mx-auto" />
                 <p className="text-sm font-heading text-slate-300">
                   {language === 'es'
@@ -719,7 +749,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
                 </p>
                 <button
                   onClick={() => setSelectedFilter('ALL')}
-                  className="px-3 py-1 bg-[#244156] text-[#99EEFF] text-xs font-mono-telemetry rounded border border-[#99EEFF]/30 hover:border-[#99EEFF] cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-[#244156] text-[#99EEFF] text-xs font-mono-telemetry rounded border border-[#99EEFF]/30 hover:border-[#99EEFF] cursor-pointer"
                 >
                   {language === 'es' ? 'Mostrar todos' : 'Show all'}
                 </button>
@@ -730,7 +760,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
       </section>
 
       {/* SECTION 3: Nombre, Información, Manifiesto Profesional & Red de Conectividad */}
-      <section id="identity-hub" className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-12 space-y-12 border-t border-[#99EEFF]/15">
+      <section id="identity-hub" className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-12 space-y-12 border-t border-[#99EEFF]/15">
         {/* Title, Logo & Location Tags */}
         <div className="flex flex-col space-y-4">
           <div className="flex flex-wrap items-center gap-3">
@@ -759,21 +789,22 @@ export const IguanaPortfolioMatrix: React.FC = () => {
               <img
                 src={logoFull}
                 alt="IguanaNet Official Logo"
-                className="h-14 sm:h-20 w-auto max-w-[280px] sm:max-w-[420px] object-contain filter drop-shadow-[0_0_18px_rgba(153,238,255,0.45)]"
+                loading="lazy"
+                className="h-14 sm:h-20 w-auto max-w-full sm:max-w-[420px] object-contain filter drop-shadow-[0_0_18px_rgba(153,238,255,0.45)]"
               />
             </div>
           </div>
         </div>
 
         {/* Integrated Mandatory Elevator Pitch Box */}
-        <div className="relative p-6 sm:p-8 bg-[#162937]/90 backdrop-blur-xl border-2 border-[#99EEFF]/40 clip-chamfer-45 shadow-[0_0_40px_rgba(36,65,86,0.6)]">
+        <div className="relative p-5 sm:p-8 bg-[#162937]/90 backdrop-blur-xl border-2 border-[#99EEFF]/40 clip-chamfer-45 shadow-[0_0_40px_rgba(36,65,86,0.6)]">
           <div className="flex flex-col lg:flex-row items-center justify-between gap-6">
-            <div className="flex items-start gap-4 flex-1">
+            <div className="flex items-start gap-4 flex-1 min-w-0">
               <div className="w-10 h-10 rounded-lg bg-[#244156] border border-[#99EEFF]/40 flex items-center justify-center shrink-0 mt-1">
                 <Terminal className="w-5 h-5 text-[#F57E00]" />
               </div>
 
-              <div className="space-y-4">
+              <div className="space-y-4 min-w-0">
                 <span className="text-xs font-mono-telemetry text-[#F57E00] tracking-widest uppercase">
                   {t.identityHub.manifestoBadge}
                 </span>
@@ -788,7 +819,8 @@ export const IguanaPortfolioMatrix: React.FC = () => {
               <img
                 src={iguanaModelImg}
                 alt="Iguana 3D Model"
-                className="w-full h-auto max-h-48 object-contain filter drop-shadow-[0_0_15px_rgba(153,238,255,0.4)] group-hover:scale-105 transition-transform duration-500"
+                loading="lazy"
+                className="w-full h-auto max-h-48 object-contain filter drop-shadow-[0_0_15px_rgba(153,238,255,0.4)] [@media(hover:hover)]:group-hover:scale-105 transition-transform duration-500"
               />
             </div>
           </div>
@@ -796,7 +828,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
       </section>
 
       {/* SECTION 4: Trajectory Matrix & Roadmap - Iguana3D Vision */}
-      <section id="trajectory-matrix" className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-16 space-y-12">
+      <section id="trajectory-matrix" className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-16 space-y-12">
         {/* Section Header */}
         <div className="space-y-3">
           <div className="flex items-center gap-2">
@@ -811,7 +843,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
         </div>
 
         {/* Mandatory Mission Statement Quote */}
-        <div className="p-6 sm:p-8 bg-[#162937]/90 backdrop-blur-xl border-l-4 border-[#F57E00] border-y border-r border-[#99EEFF]/20 clip-chamfer-45 shadow-xl space-y-3">
+        <div className="p-5 sm:p-8 bg-[#162937]/90 backdrop-blur-xl border-l-4 border-[#F57E00] border-y border-r border-[#99EEFF]/20 clip-chamfer-45 shadow-xl space-y-3">
           <span className="text-xs font-mono-telemetry text-[#99EEFF] tracking-wider uppercase block">
             {t.roadmap.missionBadge}
           </span>
@@ -825,7 +857,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
 
         {/* Futuristic Gantt / Flowchart Timeline */}
         <div className="space-y-6">
-          <div className="flex items-center justify-between pb-2 border-b border-[#99EEFF]/20 text-xs font-mono-telemetry text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#99EEFF]/20 text-xs font-mono-telemetry text-slate-400">
             <span className="text-[#99EEFF]">{t.roadmap.timelineTitle}</span>
             <span>{t.roadmap.timelineVersion}</span>
           </div>
@@ -967,7 +999,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
               href="https://mail.google.com/mail/?view=cm&fs=1&to=luis.e.a.fontanez.casanova@gmail.com"
               target="_blank"
               rel="noopener noreferrer"
-              className="px-4 py-2 bg-gradient-to-r from-[#EA4335] to-[#c5221f] hover:from-[#d93025] hover:to-[#b31412] text-white font-heading font-bold text-xs rounded transition-all shadow-[0_0_15px_rgba(234,67,53,0.4)] flex items-center gap-2"
+              className="min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-[#EA4335] to-[#c5221f] hover:from-[#d93025] hover:to-[#b31412] text-white font-heading font-bold text-xs rounded transition-all shadow-[0_0_15px_rgba(234,67,53,0.4)] flex items-center gap-2"
               title="Redactar mensaje en Gmail a luis.e.a.fontanez.casanova@gmail.com"
             >
               <Mail className="w-3.5 h-3.5" />
@@ -978,7 +1010,7 @@ export const IguanaPortfolioMatrix: React.FC = () => {
 
         {/* Retro-Illuminated Social & Credentials Links (Red de Conectividad) */}
         <div className="space-y-4 pt-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[#99EEFF]/20">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#99EEFF]/20">
             <span className="text-xs font-mono-telemetry text-[#99EEFF] uppercase tracking-wider">
               {t.identityHub.connectivityBadge}
             </span>
@@ -1053,3 +1085,5 @@ export const IguanaPortfolioMatrix: React.FC = () => {
     </div>
   );
 };
+
+export default IguanaPortfolioMatrix;

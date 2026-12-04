@@ -11,14 +11,12 @@
  * - Telemetry Box: Vertices, Triangles, DRACO compression status, Draw Calls
  */
 
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
-import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import {
   Box,
   Layers,
@@ -50,16 +48,27 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
-  Briefcase
+  Briefcase,
+  Lock,
+  Unlock
 } from 'lucide-react';
 import type { GltfIssueSeverity, GltfValidationReport } from 'gltf-validator';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
+import { useQuality } from '../context/QualityContext';
 import {
   useInspectionData,
   MeasurementRecord,
   GltfValidationSummary
 } from '../context/InspectionDataContext';
+import {
+  BLENDER_MODELS_REGISTRY,
+  BuiltinModelId,
+  HEAVY_MODEL_THRESHOLD_BYTES,
+  isBuiltinModelId,
+  NON_INSPECTABLE_MODELS,
+  resolveModelUrl
+} from '../models/registry';
 import {
   AUDIT_PROFILES,
   AUDIT_PROFILE_LIST,
@@ -80,166 +89,26 @@ import {
   evaluateClientBrief
 } from '../briefs';
 import { StatusChip, StatusChipTone } from './StatusChip';
-import { AuditReportModal, AuditReportData } from './AuditReportModal';
-import { ClientBriefModal, CatalogModelChoice } from './ClientBriefModal';
+import type { AuditReportData } from './AuditReportModal';
+import type { CatalogModelChoice } from './ClientBriefModal';
+import {
+  IS_DEBUG_MODE,
+  pushMainDebugSnapshot,
+  registerResetMinFpsHandler
+} from '../debug/debugTelemetry';
 
-export type BuiltinModelId =
-  | 'TERMINAL'
-  | 'DRONE'
-  | 'ARCHVIZ'
-  | 'FUSION_CORE'
-  | 'MICROWAVE'
-  | 'GARITA'
-  | 'ATM'
-  | 'ROBOT'
-  | 'FOUNTAIN';
-
-export const isBuiltinModelId = (value: string | null | undefined): value is BuiltinModelId => {
-  return (
-    value === 'TERMINAL' ||
-    value === 'DRONE' ||
-    value === 'ARCHVIZ' ||
-    value === 'FUSION_CORE' ||
-    value === 'MICROWAVE' ||
-    value === 'GARITA' ||
-    value === 'ATM' ||
-    value === 'ROBOT' ||
-    value === 'FOUNTAIN'
-  );
-};
-
-export const NON_INSPECTABLE_MODELS: BuiltinModelId[] = [];
-
-/**
- * ============================================================================
- * GUÍA DE INGENIERÍA 3D // ASSETS MANUALES DE BLENDER (.GLB) CON COMPRESIÓN DRACO
- * ============================================================================
- * 
- * 1. ALOJAMIENTO NATIVO (SAME-ORIGIN):
- *    Los modelos 3D se colocan en /public/assets/models/ dentro del proyecto.
- *    Al servirse desde el mismo dominio/origen que la aplicación web, el navegador
- *    nunca dispara bloqueos de seguridad CORS (Access-Control-Allow-Origin).
- * 
- * 2. COMPRESIÓN GEOMÉTRICA DRACO v1.5.6:
- *    Permite reducir el tamaño de las mallas 3D entre un 70% y 90% preservando
- *    la fidelidad de vértices, normales y coordenadas UV.
- *    El decodificador WebAssembly se carga desde el CDN oficial de Google:
- *    https://www.gstatic.com/draco/versioned/decoders/1.5.6/
- * 
- * 3. RESOLUCIÓN DINÁMICA DE RUTA CON VITE:
- *    Usamos import.meta.env.BASE_URL para que las rutas funcionen tanto en
- *    desarrollo local (localhost:3000/Iguananet/) como en producción (GitHub Pages).
- */
-
-export interface BlenderModelMeta {
-  id: BuiltinModelId;
-  title: string;
-  category: string;
-  fileName: string;
-  relativePath: string;
-  targetScale: number;
-  description: string;
-}
-
-export const BLENDER_MODELS_REGISTRY: Record<BuiltinModelId, BlenderModelMeta> = {
-  TERMINAL: {
-    id: 'TERMINAL',
-    title: 'Teléfono Inteligente',
-    category: 'Dispositivo Móvil & Hardware Retrofuturista',
-    fileName: 'newsovphone.glb',
-    relativePath: 'assets/models/newsovphone.glb',
-    targetScale: 3.2,
-    description: 'Smartphone modular retrofuturista modelado a mano en Blender con acabado negro titanio, pantalla táctil y botones laterales.'
-  },
-  DRONE: {
-    id: 'DRONE',
-    title: 'Iguana',
-    category: 'Mascota Cibernética & Escultura 3D',
-    fileName: 'iguana.glb',
-    relativePath: 'assets/models/iguana.glb',
-    targetScale: 3.3,
-    description: 'Escultura emblemática de la Iguana modelada a mano en Blender con cresta bioluminiscente y topología anatómica en tiempo real.'
-  },
-  ARCHVIZ: {
-    id: 'ARCHVIZ',
-    title: 'Plato Arqueológico',
-    category: 'Patrimonio Cultural & Arqueología',
-    fileName: 'plato_arqueologico.glb',
-    relativePath: 'assets/models/plato_arqueologico.glb',
-    targetScale: 3.0,
-    description: 'Reconstrucción arqueológica de plato ceremonial con iconografía ancestral, pátina porosa y compresión DRACO aplicada en Blender.'
-  },
-  FUSION_CORE: {
-    id: 'FUSION_CORE',
-    title: 'Apartamento Retrofuturista',
-    category: 'ArchViz Modular Concept',
-    fileName: 'modapar.glb',
-    relativePath: 'assets/models/modapar.glb',
-    targetScale: 3.2,
-    description: 'Concepto de apartamento modular con arquitectura retrofuturista, grandes ventanales y compresión DRACO v1.5.6.'
-  },
-  MICROWAVE: {
-    id: 'MICROWAVE',
-    title: 'Microondas Futurista',
-    category: 'Electrodoméstico Sci-Fi & Props',
-    fileName: 'ftrmicrowave.glb',
-    relativePath: 'assets/models/ftrmicrowave.glb',
-    targetScale: 3.2,
-    description: 'Unidad de microondas retrofuturista con interfaz digital táctil, cámara interna reforzada y acabado industrial.'
-  },
-  GARITA: {
-    id: 'GARITA',
-    title: 'Garita Histórica Sci-Fi',
-    category: 'Patrimonio Cultural & ArchViz Prop',
-    fileName: 'garita.glb',
-    relativePath: 'assets/models/garita.glb',
-    targetScale: 3.2,
-    description: 'Garita emblemática de inspiración colonial puertorriqueña reconstruida con mampostería texturizada PBR y acabado clearcoat.'
-  },
-  ATM: {
-    id: 'ATM',
-    title: 'Terminal ATM / Ticket Machine',
-    category: 'Hard Surface & Prop Urbano',
-    fileName: 'newatm.glb',
-    relativePath: 'assets/models/newatm.glb',
-    targetScale: 3.2,
-    description: 'Terminal interactiva multiservicio y cajero automático retrofuturista con ranuras holográficas, pantalla curva y 3 sets UDIM.'
-  },
-  ROBOT: {
-    id: 'ROBOT',
-    title: 'Robot Mecatrónico Y2K',
-    category: 'Personaje & Droide Cibernético',
-    fileName: 'y2krobo.glb',
-    relativePath: 'assets/models/y2krobo.glb',
-    targetScale: 3.5,
-    description: 'Droide bípedo estilizado estética Y2K modelado en 6 módulos desacoplables (brazos, manos, cabeza, cuello, torso, piernas) con juntas bioluminiscentes.'
-  },
-  FOUNTAIN: {
-    id: 'FOUNTAIN',
-    title: 'Fuente de Centro Comercial Muerto',
-    category: 'ArchViz & Escenografía Liminal',
-    fileName: 'mallfountain.glb',
-    relativePath: 'assets/models/mallfountain.glb',
-    targetScale: 3.2,
-    description: 'Fuente arquitectónica modular de centro comercial retro con brocal de piedra turquesa, pileta escalonada coral y columnas centrales PBR.'
-  }
-};
-
-/**
- * PASO 1: FUNCIÓN DE RESOLUCIÓN DE RUTA DINÁMICA
- * Resuelve cualquier ruta relativa en el servidor asegurando compatibilidad
- * con subcarpetas en GitHub Pages o dominios raíz en Vercel/Netlify.
- */
-export const resolveModelUrl = (relativePath: string): string => {
-  const base = import.meta.env.BASE_URL || '/';
-  const cleanBase = base.endsWith('/') ? base : `${base}/`;
-  const cleanPath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
-  return `${cleanBase}${cleanPath}`;
-};
+const AuditReportModal = React.lazy(() =>
+  import('./AuditReportModal').then((m) => ({ default: m.AuditReportModal }))
+);
+const ClientBriefModal = React.lazy(() =>
+  import('./ClientBriefModal').then((m) => ({ default: m.ClientBriefModal }))
+);
 
 interface IguanaInspectionBayProps {
   initialModel?: BuiltinModelId;
+  inspectRequestSeq?: number;
   onModelChange?: (modelId: BuiltinModelId) => void;
+  isStageMode?: boolean;
 }
 
 export interface ExplodedComponent {
@@ -252,9 +121,18 @@ export interface ExplodedComponent {
 
 export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   initialModel = 'TERMINAL',
-  onModelChange
+  inspectRequestSeq = 0,
+  onModelChange,
+  isStageMode = false
 }) => {
   const { t, language } = useLanguage();
+  const {
+    mode: qualityMode,
+    tier: qualityTier,
+    profile: qualityProfile,
+    isCoarsePointer,
+    reportFpsSample
+  } = useQuality();
   const {
     measurements,
     addMeasurement,
@@ -268,8 +146,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevInitialModelPropRef = useRef<BuiltinModelId>(initialModel);
+  const prevInspectRequestSeqRef = useRef<number>(inspectRequestSeq);
   const loadSeqRef = useRef<number>(0);
   const validationSeqRef = useRef<number>(0);
+  const uploadedFileRef = useRef<File | null>(null);
   const latestAssetBufferRef = useRef<{
     buffer: ArrayBuffer | null;
     fileName: string;
@@ -281,6 +161,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     const param = new URLSearchParams(window.location.search).get('profile');
     return isAuditProfileId(param) ? param : DEFAULT_AUDIT_PROFILE_ID;
   });
+  const auditProfileIdRef = useRef<AuditProfileId>(auditProfileId);
+  auditProfileIdRef.current = auditProfileId;
 
   const [validationState, setValidationState] = useState<{
     status: 'idle' | 'validating' | 'ready' | 'not_applicable' | 'error';
@@ -309,6 +191,36 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<boolean>(false);
+  const [isCanvasFocused, setIsCanvasFocused] = useState<boolean>(false);
+  const [hasRequestedModel, setHasRequestedModel] = useState<boolean>(false);
+  const [pendingHeavyConfirm, setPendingHeavyConfirm] = useState<{
+    modelId: BuiltinModelId;
+    title: string;
+    fileName: string;
+    sizeBytes: number;
+  } | null>(null);
+  const [isMobileTelemetryOpen, setIsMobileTelemetryOpen] = useState<boolean>(false);
+  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
+  const [isDesktopTelemetryCollapsed, setIsDesktopTelemetryCollapsed] = useState<boolean>(false);
+
+  const hasRequestedModelRef = useRef<boolean>(false);
+  hasRequestedModelRef.current = hasRequestedModel;
+  const isLoadingModelRef = useRef<boolean>(false);
+  isLoadingModelRef.current = isLoadingModel;
+  const isWireframeRef = useRef<boolean>(false);
+  isWireframeRef.current = isWireframe;
+  const activeModelIdRef = useRef<BuiltinModelId>(activeModelId);
+  activeModelIdRef.current = activeModelId;
+  const qualityProfileRef = useRef(qualityProfile);
+  qualityProfileRef.current = qualityProfile;
+  const qualityModeRef = useRef(qualityMode);
+  qualityModeRef.current = qualityMode;
+  const isCoarsePointerRef = useRef(isCoarsePointer);
+  isCoarsePointerRef.current = isCoarsePointer;
+  const reportFpsSampleRef = useRef(reportFpsSample);
+  reportFpsSampleRef.current = reportFpsSample;
+  const isStageModeRef = useRef(isStageMode);
+  isStageModeRef.current = isStageMode;
 
   // Herramienta MEDIR (Raycaster 3D + Etiquetas proyectadas por ref)
   const [isMeasureMode, setIsMeasureMode] = useState<boolean>(false);
@@ -367,10 +279,20 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const perfMonitorRef = useRef<{
     lastTime: number;
     deltas: number[];
+    recentFpsSamples: Array<{ t: number; fps: number }>;
     lastUiUpdate: number;
     fps: number;
+    minFps: number | null;
     frameTimeMs: number;
-  }>({ lastTime: 0, deltas: [], lastUiUpdate: 0, fps: 60, frameTimeMs: 16.7 });
+  }>({
+    lastTime: 0,
+    deltas: [],
+    recentFpsSamples: [],
+    lastUiUpdate: 0,
+    fps: 60,
+    minFps: null,
+    frameTimeMs: 16.7
+  });
   const [perfStats, setPerfStats] = useState<{ fps: number; frameTimeMs: number }>({
     fps: 60,
     frameTimeMs: 16.7
@@ -413,19 +335,23 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     camera: THREE.PerspectiveCamera | null;
     renderer: THREE.WebGLRenderer | null;
     controls: OrbitControls | null;
+    keyLight: THREE.DirectionalLight | null;
     currentMeshGroup: THREE.Group | null;
     pmremGenerator: THREE.PMREMGenerator | null;
     guideLinesGroup: THREE.Group | null;
     measureGroup: THREE.Group | null;
+    emitMainDebug: (() => void) | null;
   }>({
     scene: null,
     camera: null,
     renderer: null,
     controls: null,
+    keyLight: null,
     currentMeshGroup: null,
     pmremGenerator: null,
     guideLinesGroup: null,
-    measureGroup: null
+    measureGroup: null,
+    emitMainDebug: null
   });
 
   const uploadedModelRef = useRef<{
@@ -1215,8 +1141,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       object.traverse((node) => {
         if ((node as THREE.Mesh).isMesh) {
           const mesh = node as THREE.Mesh;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          const shadowsOn = qualityProfileRef.current.shadowsEnabled;
+          mesh.castShadow = shadowsOn;
+          mesh.receiveShadow = shadowsOn;
 
           // Almacenar el material PBR original para alternar wireframe sin pérdida de texturas
           if (mesh.material) {
@@ -1444,11 +1371,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   );
 
   // ============================================================================
-  // INICIALIZACIÓN DE THREE.JS CON ROOMENVIRONMENT & LIGHTING RIG
+  // INICIALIZACIÓN DE THREE.JS CON ROOMENVIRONMENT & PERFIL DE CALIDAD
   // ============================================================================
+  const webglContextKey = `${qualityProfile.antialias ? 'aa1' : 'aa0'}-${qualityProfile.powerPreference}`;
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
+
+    const initialQuality = qualityProfileRef.current;
 
     // 1. Escena WebGL con fondo oscuro industrial
     const scene = new THREE.Scene();
@@ -1463,12 +1394,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     camera.position.set(4.2, 3.0, 5.0);
     sceneRefs.current.camera = camera;
 
-    // 3. Renderizador con espacio de color SRGB y mapeo tonal ACESFilmic
+    // 3. Renderizador con perfil de calidad activo (ALTO / MEDIO / BAJO)
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        powerPreference: 'high-performance'
+        antialias: initialQuality.antialias,
+        powerPreference: initialQuality.powerPreference
       });
       setWebglError(false);
     } catch (err) {
@@ -1477,22 +1408,82 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       return;
     }
 
+    let mainContextLostCount = 0;
+    let mainContextRestoredCount = 0;
+    let isMainContextLost = false;
+
+    const emitMainDebug = () => {
+      if (!IS_DEBUG_MODE || !renderer) return;
+      const perf = perfMonitorRef.current;
+      const info = renderer.info;
+      pushMainDebugSnapshot({
+        avgFps: perf.deltas.length > 0 ? perf.fps : null,
+        minFps: perf.minFps,
+        frameTimeMs: perf.deltas.length > 0 ? perf.frameTimeMs : null,
+        devicePixelRatio:
+          typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+            ? window.devicePixelRatio
+            : 1,
+        appliedPixelRatio: renderer.getPixelRatio(),
+        canvasWidthPx: renderer.domElement.width,
+        canvasHeightPx: renderer.domElement.height,
+        cssWidthPx: renderer.domElement.clientWidth,
+        cssHeightPx: renderer.domElement.clientHeight,
+        qualityProfile: `${qualityModeRef.current === 'auto' ? 'AUTO' : 'MANUAL'} · ${qualityProfileRef.current.debugLabel}`,
+        auditProfileId: auditProfileIdRef.current,
+        renderCalls: info.render.calls,
+        renderTriangles: info.render.triangles,
+        memoryGeometries: info.memory.geometries,
+        memoryTextures: info.memory.textures,
+        contextLostCount: mainContextLostCount,
+        contextRestoredCount: mainContextRestoredCount,
+        isContextLost: isMainContextLost,
+        activeModel: activeModelDisplayNameRef.current,
+        updatedAtMs: performance.now()
+      });
+    };
+
     const onContextLost = (event: Event) => {
       event.preventDefault();
       console.warn('WebGL context lost in IguanaInspectionBay');
       setWebglError(true);
+      if (IS_DEBUG_MODE) {
+        mainContextLostCount += 1;
+        isMainContextLost = true;
+        emitMainDebug();
+      }
     };
+
+    const onContextRestored = () => {
+      mainContextRestoredCount += 1;
+      isMainContextLost = false;
+      emitMainDebug();
+    };
+
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    if (IS_DEBUG_MODE) {
+      renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+      registerResetMinFpsHandler(() => {
+        perfMonitorRef.current.recentFpsSamples = [];
+        perfMonitorRef.current.minFps =
+          perfMonitorRef.current.deltas.length > 0 ? perfMonitorRef.current.fps : null;
+        emitMainDebug();
+      });
+    }
 
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, initialQuality.maxPixelRatio)
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = exposure;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = initialQuality.shadowsEnabled;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
     sceneRefs.current.renderer = renderer;
+    sceneRefs.current.emitMainDebug = emitMainDebug;
+    emitMainDebug();
 
     // 4. OrbitControls con amortiguación suave
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -1500,6 +1491,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     controls.dampingFactor = 0.05;
     controls.maxDistance = 20;
     controls.minDistance = 1.2;
+    const lockedNow = isStageModeRef.current;
+    renderer.domElement.style.touchAction = lockedNow ? 'none' : 'pan-y';
+    renderer.domElement.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
     sceneRefs.current.controls = controls;
 
     // 5. Entorno RoomEnvironment (previene modelos PBR negros sin luz HDRI externa)
@@ -1510,8 +1504,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     // 6. Plataforma de iluminación de estudio de inspección
     const keyLight = new THREE.DirectionalLight(0xffeedd, 2.0);
     keyLight.position.set(6, 8, 6);
-    keyLight.castShadow = true;
+    keyLight.castShadow = initialQuality.shadowsEnabled;
     scene.add(keyLight);
+    sceneRefs.current.keyLight = keyLight;
 
     const rimLight = new THREE.DirectionalLight(0x99eeff, 1.4);
     rimLight.position.set(-6, 4, -6);
@@ -1597,8 +1592,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const distPx = Math.hypot(e.clientX - measureDownPos.x, e.clientY - measureDownPos.y);
       measureDownPos = null;
 
-      // Clic sin arrastre (< 4 px); movimientos mayores corresponden a OrbitControls
-      if (distPx >= 4) return;
+      // Clic sin arrastre (< 4 px ratón, < 10 px táctil); movimientos mayores corresponden a OrbitControls
+      const tapThresholdPx = e.pointerType === 'touch' ? 10 : 4;
+      if (distPx >= tapThresholdPx) return;
 
       const targetGroup = sceneRefs.current.currentMeshGroup;
       if (!targetGroup) return;
@@ -1665,8 +1661,72 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
     renderer.domElement.addEventListener('pointerup', onCanvasPointerUp);
 
-    // Cargar inmediatamente el modelo inicial manual hecho en Blender
-    loadBlenderGlbModel(activeModelId, isWireframe);
+    // Política cero-descarga anticipada: ningún .glb se descarga hasta que el usuario lo pida.
+    // Solo si se reconstruyó el WebGLRenderer por cambio de calidad tras haber cargado un modelo, lo re-hidratamos desde memoria/estado.
+    if (hasRequestedModelRef.current) {
+      const cached = latestAssetBufferRef.current;
+      if (cached?.buffer && (cached.kind === 'glb' || cached.kind === 'gltf-embedded')) {
+        const meta = BLENDER_MODELS_REGISTRY[activeModelIdRef.current];
+        const dracoLoader = new DRACOLoader();
+        dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+        const gltfLoader = new GLTFLoader();
+        gltfLoader.setDRACOLoader(dracoLoader);
+        gltfLoader.setCrossOrigin('anonymous');
+        gltfLoader.parse(
+          cached.buffer,
+          '',
+          (gltf) => {
+            dracoLoader.dispose();
+            const hasDraco = Boolean(
+              gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
+            );
+            processLoadedAsset(
+              gltf.scene,
+              cached.fileName === meta?.fileName ? `${meta.title} (${meta.fileName})` : cached.fileName,
+              hasDraco,
+              meta?.targetScale ?? 3.2,
+              isWireframeRef.current,
+              undefined,
+              cached.buffer ? cached.buffer.byteLength : null
+            );
+          },
+          () => {
+            dracoLoader.dispose();
+            loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+          }
+        );
+      } else if (cached?.kind === 'procedural') {
+        const fallbackGroup = buildCompositeModel(activeModelIdRef.current, isWireframeRef.current);
+        scene.add(fallbackGroup);
+        sceneRefs.current.currentMeshGroup = fallbackGroup;
+        setupExplodedComponents(fallbackGroup, activeModelIdRef.current);
+      } else if ((cached?.kind === 'obj' || cached?.kind === 'stl') && uploadedFileRef.current) {
+        const pendingUpload = uploadedFileRef.current;
+        void Promise.resolve().then(async () => {
+          const ext = pendingUpload.name.split('.').pop()?.toLowerCase();
+          if (ext === 'obj') {
+            const [text, { OBJLoader }] = await Promise.all([
+              pendingUpload.text(),
+              import('three/examples/jsm/loaders/OBJLoader.js')
+            ]);
+            const obj = new OBJLoader().parse(text);
+            processLoadedAsset(obj, pendingUpload.name, false, 3.2, isWireframeRef.current, 'SIN COMPRESIÓN', pendingUpload.size);
+          } else if (ext === 'stl') {
+            const [buffer, { STLLoader }] = await Promise.all([
+              pendingUpload.arrayBuffer(),
+              import('three/examples/jsm/loaders/STLLoader.js')
+            ]);
+            const geo = new STLLoader().parse(buffer);
+            const mat = new THREE.MeshStandardMaterial({ color: 0x99eeff, metalness: 0.85, roughness: 0.2 });
+            const group = new THREE.Group();
+            group.add(new THREE.Mesh(geo, mat));
+            processLoadedAsset(group, pendingUpload.name, false, 3.2, isWireframeRef.current, 'SIN COMPRESIÓN', buffer.byteLength);
+          }
+        });
+      } else {
+        loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+      }
+    }
 
     // 7. Bucle de renderizado a 60 FPS con auto-rotación, auto-explosión y pausa fuera de pantalla
     let animId = 0;
@@ -1705,6 +1765,24 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             perf.deltas.reduce((sum, d) => sum + d, 0) / perf.deltas.length;
           perf.frameTimeMs = avgDelta;
           perf.fps = Math.round(1000 / avgDelta);
+
+          if (IS_DEBUG_MODE) {
+            const instFps = Math.max(1, Math.round(1000 / delta));
+            perf.recentFpsSamples.push({ t: now, fps: instFps });
+            while (
+              perf.recentFpsSamples.length > 0 &&
+              now - perf.recentFpsSamples[0].t > 10000
+            ) {
+              perf.recentFpsSamples.shift();
+            }
+            let minSample = instFps;
+            for (let i = 0; i < perf.recentFpsSamples.length; i++) {
+              if (perf.recentFpsSamples[i].fps < minSample) {
+                minSample = perf.recentFpsSamples[i].fps;
+              }
+            }
+            perf.minFps = minSample;
+          }
         }
       }
       perf.lastTime = now;
@@ -1738,6 +1816,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       if (shouldUpdateUi && perf.deltas.length > 0) {
         perf.lastUiUpdate = now;
         setPerfStats({ fps: perf.fps, frameTimeMs: perf.frameTimeMs });
+        if (hasRequestedModelRef.current && !isLoadingModelRef.current) {
+          reportFpsSampleRef.current(perf.fps, now);
+        }
+        if (IS_DEBUG_MODE) {
+          emitMainDebug();
+        }
       }
 
       if (
@@ -1794,6 +1878,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           camera.aspect = cr.width / cr.height;
           camera.updateProjectionMatrix();
           renderer.setSize(cr.width, cr.height);
+          emitMainDebug();
         }
       }
     });
@@ -1807,6 +1892,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
       renderer.domElement.removeEventListener('pointerup', onCanvasPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      if (IS_DEBUG_MODE) {
+        renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+        registerResetMinFpsHandler(null);
+      }
 
       if (sceneRefs.current.measureGroup) {
         disposeGroup(sceneRefs.current.measureGroup);
@@ -1830,11 +1919,54 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       } catch (e) {
         console.warn('Renderer cleanup warning:', e);
       }
+      sceneRefs.current.renderer = null;
+      sceneRefs.current.keyLight = null;
+      sceneRefs.current.emitMainDebug = null;
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [loadBlenderGlbModel, applyExplosion, syncMeasureProjections]);
+  }, [
+    webglContextKey,
+    loadBlenderGlbModel,
+    processLoadedAsset,
+    buildCompositeModel,
+    setupExplodedComponents,
+    applyExplosion,
+    syncMeasureProjections
+  ]);
+
+  // Actualizar pixelRatio, sombras y telemetría cuando cambia el perfil sin requerir nuevo contexto WebGL (ej. MEDIO <-> BAJO)
+  useEffect(() => {
+    const renderer = sceneRefs.current.renderer;
+    const container = mountRef.current;
+    const keyLight = sceneRefs.current.keyLight;
+    if (!renderer || !container) return;
+
+    const targetPr = Math.min(window.devicePixelRatio || 1, qualityProfile.maxPixelRatio);
+    if (renderer.getPixelRatio() !== targetPr) {
+      renderer.setPixelRatio(targetPr);
+      const w = container.clientWidth || 800;
+      const h = container.clientHeight || 500;
+      if (w > 0 && h > 0) {
+        renderer.setSize(w, h);
+      }
+    }
+
+    renderer.shadowMap.enabled = qualityProfile.shadowsEnabled;
+    if (keyLight) {
+      keyLight.castShadow = qualityProfile.shadowsEnabled;
+    }
+    if (sceneRefs.current.currentMeshGroup) {
+      sceneRefs.current.currentMeshGroup.traverse((node) => {
+        if ((node as THREE.Mesh).isMesh) {
+          node.castShadow = qualityProfile.shadowsEnabled;
+          node.receiveShadow = qualityProfile.shadowsEnabled;
+        }
+      });
+    }
+    sceneRefs.current.emitMainDebug?.();
+  }, [qualityProfile, qualityMode, qualityTier]);
 
   // Mantener refs sincronizadas con el estado reactivo
   useEffect(() => {
@@ -1850,11 +1982,50 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     applyExplosion(explodeFactorRef.current);
   }, [showGuideLines, applyExplosion]);
 
-  // Cancelar medición pendiente o salir de modo MEDIR con tecla Esc
+  // Sincronizar touch-action: none y overscroll-behavior: none mientras el visor esté enfocado (o en Stage Mode)
+  useEffect(() => {
+    const isTouchLocked = isCanvasFocused || isStageMode;
+    const container = mountRef.current;
+    const domEl = sceneRefs.current.renderer?.domElement;
+
+    if (container) {
+      container.style.touchAction = isTouchLocked ? 'none' : 'pan-y';
+      container.style.overscrollBehavior = isTouchLocked ? 'none' : 'auto';
+    }
+    if (domEl) {
+      domEl.style.touchAction = isTouchLocked ? 'none' : 'pan-y';
+      domEl.style.overscrollBehavior = isTouchLocked ? 'none' : 'auto';
+    }
+
+    if (!isTouchLocked || typeof document === 'undefined') return;
+
+    const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    document.documentElement.style.overscrollBehavior = 'none';
+    document.body.style.overscrollBehavior = 'none';
+
+    return () => {
+      document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, [isCanvasFocused, isStageMode]);
+
+  // Cancelar medición pendiente, salir de modo MEDIR o cerrar hojas móviles con tecla Esc
   useEffect(() => {
     const handleMeasureEsc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+
+      if (isMobileMoreOpen) {
+        e.stopPropagation();
+        setIsMobileMoreOpen(false);
+        return;
+      }
+      if (isMobileTelemetryOpen) {
+        e.stopPropagation();
+        setIsMobileTelemetryOpen(false);
+        return;
+      }
 
       if (pendingPointRef.current) {
         e.stopPropagation();
@@ -1870,7 +2041,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     };
     window.addEventListener('keydown', handleMeasureEsc, true);
     return () => window.removeEventListener('keydown', handleMeasureEsc, true);
-  }, []);
+  }, [isMobileMoreOpen, isMobileTelemetryOpen]);
 
   // Reconstruir marcadores 3D y líneas de medición del modelo activo
   useEffect(() => {
@@ -2060,26 +2231,103 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
   };
 
-  // Sincronizar selección externa de modelo ÚNICAMENTE cuando la prop externa cambie de valor
-  useEffect(() => {
-    if (initialModel && initialModel !== prevInitialModelPropRef.current) {
-      prevInitialModelPropRef.current = initialModel;
-      if (NON_INSPECTABLE_MODELS.includes(initialModel)) {
+  // Solicitud controlada de descarga .glb con confirmación en móviles si pesa > 3 MB
+  const requestBuiltinModelLoad = useCallback(
+    async (id: BuiltinModelId, wireframeOverride?: boolean) => {
+      const meta = BLENDER_MODELS_REGISTRY[id];
+      if (!meta) return;
+
+      if (NON_INSPECTABLE_MODELS.includes(id)) {
         setUploadError(
           language === 'es'
-            ? `El prop "${BLENDER_MODELS_REGISTRY[initialModel]?.title || initialModel}" está reservado para exhibición y no está disponible para inspección en el visor 3D.`
-            : `The prop "${BLENDER_MODELS_REGISTRY[initialModel]?.title || initialModel}" is reserved for exhibition and is not available in the 3D inspection viewer.`
+            ? `El prop "${meta.title}" está reservado para exhibición y no está disponible para inspección en el visor 3D.`
+            : `The prop "${meta.title}" is reserved for exhibition and is not available in the 3D inspection viewer.`
         );
         return;
       }
-      setActiveModelId(initialModel);
-      setUploadedModelName(null);
-      setUploadError(null);
-      loadBlenderGlbModel(initialModel, isWireframe);
-    }
-  }, [initialModel, isWireframe, loadBlenderGlbModel, language]);
 
-  // Manejador de cambio manual de modelo mediante los botones [1], [2], [3], [4]
+      let realSizeBytes = meta.fileSizeBytes;
+      if (!Number.isFinite(realSizeBytes) || realSizeBytes <= 0) {
+        try {
+          const headRes = await fetch(resolveModelUrl(meta.relativePath), { method: 'HEAD' });
+          const len = Number(headRes.headers.get('content-length'));
+          if (Number.isFinite(len) && len > 0) realSizeBytes = len;
+        } catch {
+          realSizeBytes = 0;
+        }
+      }
+
+      if (isCoarsePointerRef.current && realSizeBytes > HEAVY_MODEL_THRESHOLD_BYTES) {
+        const descTitles: Record<BuiltinModelId, string> = {
+          TERMINAL: t.inspectionBay.modelDescriptions.terminal.title,
+          DRONE: t.inspectionBay.modelDescriptions.drone.title,
+          ARCHVIZ: t.inspectionBay.modelDescriptions.archviz.title,
+          FUSION_CORE: t.inspectionBay.modelDescriptions.fusionCore.title,
+          MICROWAVE: t.inspectionBay.modelDescriptions.microwave.title,
+          GARITA: t.inspectionBay.modelDescriptions.garita.title,
+          ATM: t.inspectionBay.modelDescriptions.atm.title,
+          ROBOT: t.inspectionBay.modelDescriptions.robot.title,
+          FOUNTAIN: t.inspectionBay.modelDescriptions.fountain.title
+        };
+        setPendingHeavyConfirm({
+          modelId: id,
+          title: descTitles[id] || meta.title,
+          fileName: meta.fileName,
+          sizeBytes: realSizeBytes
+        });
+        return;
+      }
+
+      setPendingHeavyConfirm(null);
+      uploadedFileRef.current = null;
+      setHasRequestedModel(true);
+      hasRequestedModelRef.current = true;
+      loadBlenderGlbModel(id, wireframeOverride ?? isWireframeRef.current);
+    },
+    [language, loadBlenderGlbModel, t]
+  );
+
+  const handleConfirmHeavyModel = () => {
+    if (!pendingHeavyConfirm) return;
+    const { modelId } = pendingHeavyConfirm;
+    soundEngine.playClickSound();
+    setPendingHeavyConfirm(null);
+    uploadedFileRef.current = null;
+    setHasRequestedModel(true);
+    hasRequestedModelRef.current = true;
+    loadBlenderGlbModel(modelId, isWireframe);
+  };
+
+  const handleCancelHeavyModel = () => {
+    soundEngine.playClickSound();
+    setPendingHeavyConfirm(null);
+  };
+
+  // Sincronizar selección externa desde el catálogo ÚNICAMENTE cuando el usuario pulsa Inspeccionar 3D
+  useEffect(() => {
+    const modelChanged = initialModel && initialModel !== prevInitialModelPropRef.current;
+    const clickedCatalogInspect = inspectRequestSeq !== prevInspectRequestSeqRef.current;
+    if (!modelChanged && !clickedCatalogInspect) return;
+
+    prevInitialModelPropRef.current = initialModel;
+    prevInspectRequestSeqRef.current = inspectRequestSeq;
+
+    if (NON_INSPECTABLE_MODELS.includes(initialModel)) {
+      setUploadError(
+        language === 'es'
+          ? `El prop "${BLENDER_MODELS_REGISTRY[initialModel]?.title || initialModel}" está reservado para exhibición y no está disponible para inspección en el visor 3D.`
+          : `The prop "${BLENDER_MODELS_REGISTRY[initialModel]?.title || initialModel}" is reserved for exhibition and is not available in the 3D inspection viewer.`
+      );
+      return;
+    }
+
+    setActiveModelId(initialModel);
+    setUploadedModelName(null);
+    setUploadError(null);
+    void requestBuiltinModelLoad(initialModel, isWireframe);
+  }, [initialModel, inspectRequestSeq, isWireframe, requestBuiltinModelLoad, language]);
+
+  // Manejador de cambio manual de modelo mediante pestañas o modal
   const handleModelSelect = (id: BuiltinModelId) => {
     prevInitialModelPropRef.current = id;
     setActiveModelId(id);
@@ -2087,7 +2335,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     setUploadError(null);
     setAutoRotate(false);
     autoRotateRef.current = false;
-    loadBlenderGlbModel(id, isWireframe);
+    void requestBuiltinModelLoad(id, isWireframe);
     onModelChange?.(id);
   };
 
@@ -2169,12 +2417,16 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     void runGltfValidation(cached.buffer, cached.fileName);
   };
 
-  // Load Model with DRACOLoader Google CDN standard
+  // Load Model with DRACOLoader Google CDN standard & dynamic OBJ/STL loaders
   const handleLoadFile = useCallback(
     async (file: File) => {
       const seq = ++loadSeqRef.current;
+      uploadedFileRef.current = file;
       pendingPointRef.current = null;
       setPendingMeasurePoint(null);
+      setPendingHeavyConfirm(null);
+      setHasRequestedModel(true);
+      hasRequestedModelRef.current = true;
       setIsLoadingModel(true);
       setUploadError(null);
       setAutoRotate(false);
@@ -2267,7 +2519,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             report: null,
             errorMessage: null
           });
-          const text = await file.text();
+          const [text, { OBJLoader }] = await Promise.all([
+            file.text(),
+            import('three/examples/jsm/loaders/OBJLoader.js')
+          ]);
           if (seq !== loadSeqRef.current) return;
           const objLoader = new OBJLoader();
           const obj = objLoader.parse(text);
@@ -2284,7 +2539,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             report: null,
             errorMessage: null
           });
-          const buffer = await file.arrayBuffer();
+          const [buffer, { STLLoader }] = await Promise.all([
+            file.arrayBuffer(),
+            import('three/examples/jsm/loaders/STLLoader.js')
+          ]);
           if (seq !== loadSeqRef.current) return;
           const stlLoader = new STLLoader();
           const geo = stlLoader.parse(buffer);
@@ -2590,59 +2848,471 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
   };
 
-  return (
-    <div id="inspection-bay" className="relative w-full h-full min-h-[580px] flex flex-col bg-[#162937] border-y border-[#99EEFF]/30 overflow-hidden">
-      {/* Top Inspection Bay Header HUD */}
-      <div className="z-20 bg-[#0e1b24]/90 backdrop-blur-md border-b border-[#99EEFF]/25 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 bg-[#F57E00] clip-tag-chamfer animate-pulse" />
-            <span className="font-heading font-bold text-white tracking-wider text-sm">
-              VISOR DE INSPECCIÓN // INSPECTION BAY
-            </span>
-          </div>
-          <span className="text-slate-600 hidden sm:inline">|</span>
-          <span className="text-[#99EEFF] font-mono-telemetry hidden md:inline text-[11px]">
-            SHOWCASE 3D // VALIDACIÓN PBR & DRACO
+  const isTouchLocked = isCanvasFocused || isStageMode;
+  const activeModelTitle =
+    uploadedModelName || BLENDER_MODELS_REGISTRY[activeModelId]?.title || activeModelId;
+  const isExplodeReadyBuiltin =
+    (activeModelId === 'TERMINAL' || activeModelId === 'ROBOT') && !uploadedModelName;
+
+  const focusCanvas = () => {
+    const container = mountRef.current;
+    if (!container) return;
+    container.style.touchAction = 'none';
+    container.style.overscrollBehavior = 'none';
+    const domEl = sceneRefs.current.renderer?.domElement;
+    if (domEl) {
+      domEl.style.touchAction = 'none';
+      domEl.style.overscrollBehavior = 'none';
+    }
+    container.focus({ preventScroll: true });
+    setIsCanvasFocused(true);
+  };
+
+  const blurCanvas = () => {
+    const container = mountRef.current;
+    if (container) {
+      container.blur();
+    }
+    setIsCanvasFocused(false);
+  };
+
+  const telemetryBodyContent = (
+    <>
+      <div className="space-y-1 font-mono-telemetry text-[11px]">
+        <div className="flex justify-between items-center text-slate-300">
+          <span className="text-slate-400">{t.inspectionBay.vertices}:</span>
+          <span className="text-[#99EEFF] font-bold">
+            {stats.vertices !== null ? stats.vertices.toLocaleString() : '—'}
           </span>
         </div>
-
-        {/* Active Model Indicator HUD & Brief Mode Trigger */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playClickSound();
-              setIsBriefModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black border border-[#99EEFF]/45 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title={t.hud.briefTooltip}
-          >
-            <Briefcase className="w-3.5 h-3.5" />
-            <span>{t.inspectionBay.briefBtn}</span>
-          </button>
-
-          <span className="text-slate-400 font-mono-telemetry text-[11px] hidden sm:inline">
-            {language === 'es' ? 'PROP EN VISOR:' : 'ACTIVE PROP:'}
+        <div className="flex justify-between items-center text-slate-300">
+          <span className="text-slate-400">{t.inspectionBay.triangles} / TRIS:</span>
+          <span className="text-[#F57E00] font-bold">
+            {stats.triangles !== null ? stats.triangles.toLocaleString() : '—'}
           </span>
-          <div className="px-3 py-1 bg-[#244156]/90 border border-[#99EEFF]/40 text-[#99EEFF] rounded flex items-center gap-2 shadow-sm">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] animate-pulse" />
-            <span className="font-heading font-bold text-white text-xs">
-              {uploadedModelName || BLENDER_MODELS_REGISTRY[activeModelId]?.title || activeModelId}
+        </div>
+        <div className="flex justify-between items-center text-slate-300">
+          <span className="text-slate-400">{t.inspectionBay.drawCalls}:</span>
+          <span className="text-white font-bold">
+            {stats.drawCalls !== null ? stats.drawCalls : '—'}
+          </span>
+        </div>
+        <div className="pt-1 border-t border-[#99EEFF]/15 space-y-0.5">
+          <div className="flex justify-between items-center text-slate-300 gap-2">
+            <span className="text-slate-400">
+              {language === 'es' ? 'Dim. (1u = 1 m):' : 'Dim. (1u = 1 m):'}
             </span>
-            {(activeModelId === 'TERMINAL' || activeModelId === 'ROBOT') &&
-              !uploadedModelName && (
-                <span className="px-1.5 py-0.2 bg-[#F57E00]/20 border border-[#F57E00]/50 text-[#F57E00] text-[9px] font-mono-telemetry rounded font-bold">
-                  💥 EXPLODE READY
+            <span className="text-[#99EEFF] font-bold text-right">
+              {stats.dimensionsMeters
+                ? `${stats.dimensionsMeters.x.toFixed(2)} × ${stats.dimensionsMeters.y.toFixed(2)} × ${stats.dimensionsMeters.z.toFixed(2)} m`
+                : '—'}
+            </span>
+          </div>
+          <div className="text-[9px] text-[#F57E00] font-bold tracking-wider uppercase">
+            {language === 'es' ? 'ESCALA VISUAL NORMALIZADA' : 'VISUAL SCALE NORMALIZED'}
+          </div>
+        </div>
+        <div className="flex justify-between items-center text-slate-300 gap-2">
+          <span className="text-slate-400 shrink-0">{t.inspectionBay.dracoStatus}:</span>
+          <span
+            className={`font-semibold text-[10px] text-right truncate ${
+              stats.dracoStatus.includes('DRACO v1.5.6') ? 'text-emerald-400' : 'text-slate-300'
+            }`}
+          >
+            {stats.dracoStatus}
+          </span>
+        </div>
+        {isExplodedView && (
+          <div className="flex justify-between items-center text-slate-200 pt-1 border-t border-[#F57E00]/40">
+            <span className="text-[#F57E00] font-bold">
+              {language === 'es' ? 'DESPIECE:' : 'EXPLOSION:'}
+            </span>
+            <span className="text-[#99EEFF] font-bold">
+              {Math.round(explodeFactor * 100)}% ({activeExplodedCount}{' '}
+              {language === 'es' ? 'piezas' : 'parts'})
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Auditoría Khronos 3D Commerce: Selector de Perfil + Tabla PASA/REVISAR/FALLA */}
+      <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
+        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+          <span className="font-heading font-bold text-[10px] tracking-wider text-[#99EEFF] uppercase">
+            {t.inspectionBay.auditTitle}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <StatusChip
+              size="sm"
+              tone={getStatusTone(auditEvaluation.globalVerdict)}
+              label={`${t.inspectionBay.auditVerdictLabel} ${getStatusLabel(
+                auditEvaluation.globalVerdict
+              )}`}
+            />
+            <button
+              type="button"
+              onClick={handleOpenAuditReport}
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors shadow-sm cursor-pointer"
+              title={t.inspectionBay.reportTitle}
+            >
+              <FileText className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+              <span>{t.inspectionBay.reportBtn}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 font-mono-telemetry text-[11px] sm:text-[10px]">
+          <label htmlFor="audit-profile-select" className="text-slate-400 shrink-0">
+            {t.inspectionBay.auditProfileLabel}
+          </label>
+          <select
+            id="audit-profile-select"
+            value={auditProfileId}
+            onChange={(e) => {
+              if (isAuditProfileId(e.target.value)) {
+                handleAuditProfileChange(e.target.value);
+              }
+            }}
+            className="w-full min-h-[44px] sm:min-h-0 bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 rounded px-2.5 py-2 sm:px-2 sm:py-1 text-[11px] sm:text-[10px] font-bold focus:outline-none focus:border-[#F57E00] cursor-pointer"
+          >
+            {AUDIT_PROFILE_LIST.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {language === 'es' ? profile.labelEs : profile.labelEn}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <table className="w-full font-mono-telemetry text-[10px] border-collapse">
+          <tbody>
+            <tr className="border-b border-[#99EEFF]/10">
+              <td className="py-1 text-slate-400">{t.inspectionBay.auditWeight}</td>
+              <td className="py-1 text-right text-slate-200 pr-2">
+                {formatFileSizeMb(auditEvaluation.criteria.fileSizeBytes.value)} /{' '}
+                {(auditEvaluation.criteria.fileSizeBytes.limit / BYTES_PER_MB).toFixed(1)} MB
+              </td>
+              <td className="py-1 text-right">
+                <StatusChip
+                  tone={getStatusTone(auditEvaluation.criteria.fileSizeBytes.status)}
+                  label={getStatusLabel(auditEvaluation.criteria.fileSizeBytes.status)}
+                />
+              </td>
+            </tr>
+            <tr className="border-b border-[#99EEFF]/10">
+              <td className="py-1 text-slate-400">
+                {language === 'es' ? 'Triángulos' : 'Triangles'}
+              </td>
+              <td className="py-1 text-right text-slate-200 pr-2">
+                {auditEvaluation.criteria.triangles.value !== null
+                  ? auditEvaluation.criteria.triangles.value.toLocaleString()
+                  : '—'}{' '}
+                / {auditEvaluation.criteria.triangles.limit.toLocaleString()}
+              </td>
+              <td className="py-1 text-right">
+                <StatusChip
+                  tone={getStatusTone(auditEvaluation.criteria.triangles.status)}
+                  label={getStatusLabel(auditEvaluation.criteria.triangles.status)}
+                />
+              </td>
+            </tr>
+            <tr className="border-b border-[#99EEFF]/10">
+              <td className="py-1 text-slate-400">Draw Calls</td>
+              <td className="py-1 text-right text-slate-200 pr-2">
+                {auditEvaluation.criteria.drawCalls.value !== null
+                  ? auditEvaluation.criteria.drawCalls.value
+                  : '—'}{' '}
+                / &lt;{auditEvaluation.criteria.drawCalls.target} (
+                {auditEvaluation.criteria.drawCalls.limit})
+              </td>
+              <td className="py-1 text-right">
+                <StatusChip
+                  tone={getStatusTone(auditEvaluation.criteria.drawCalls.status)}
+                  label={getStatusLabel(auditEvaluation.criteria.drawCalls.status)}
+                />
+              </td>
+            </tr>
+            <tr className="border-b border-[#99EEFF]/10">
+              <td className="py-1 text-slate-400">{t.inspectionBay.auditMaxTex}</td>
+              <td className="py-1 text-right text-slate-200 pr-2">
+                {auditEvaluation.criteria.maxTextureResolution.value !== null
+                  ? `${auditEvaluation.criteria.maxTextureResolution.value} px`
+                  : '—'}{' '}
+                / {auditEvaluation.criteria.maxTextureResolution.limit} px
+              </td>
+              <td className="py-1 text-right">
+                <StatusChip
+                  tone={getStatusTone(auditEvaluation.criteria.maxTextureResolution.status)}
+                  label={getStatusLabel(auditEvaluation.criteria.maxTextureResolution.status)}
+                />
+              </td>
+            </tr>
+            <tr>
+              <td className="py-1 text-slate-400">{t.inspectionBay.auditGltfValidator}</td>
+              <td className="py-1 text-right text-slate-200 pr-2">
+                {validationState.status === 'not_applicable'
+                  ? t.inspectionBay.validatorNotApplicable
+                  : auditEvaluation.criteria.gltfErrors.value !== null
+                    ? `${auditEvaluation.criteria.gltfErrors.value} / 0 ${t.inspectionBay.validatorErrors}`
+                    : t.inspectionBay.validatorPending}
+              </td>
+              <td className="py-1 text-right">
+                <StatusChip
+                  tone={getStatusTone(auditEvaluation.criteria.gltfErrors.status)}
+                  label={getStatusLabel(auditEvaluation.criteria.gltfErrors.status)}
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Chip VALIDADOR KHRONOS + Desplegable de Mensajes */}
+      <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <FileCheck2 className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
+            <span className="font-heading font-bold text-[10px] tracking-wider text-white truncate">
+              {t.inspectionBay.validatorTitle}
+            </span>
+          </div>
+          {validationState.status === 'not_applicable' ? (
+            <StatusChip tone="neutral" label={t.inspectionBay.validatorNotApplicable} />
+          ) : (
+            <button
+              type="button"
+              onClick={handleManualValidate}
+              disabled={
+                isLoadingModel ||
+                validationState.status === 'validating' ||
+                !latestAssetBufferRef.current?.buffer
+              }
+              className="min-h-[44px] sm:min-h-0 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/45 hover:border-[#F57E00] font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {validationState.status === 'validating'
+                ? t.inspectionBay.validatorRunning
+                : t.inspectionBay.validatorBtn}
+            </button>
+          )}
+        </div>
+
+        {validationState.status === 'ready' && validationState.report && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
+                <StatusChip
+                  tone={validationState.report.issues.numErrors > 0 ? 'fail' : 'pass'}
+                  label={`${validationState.report.issues.numErrors} ${t.inspectionBay.validatorErrors}`}
+                />
+                <StatusChip
+                  tone={validationState.report.issues.numWarnings > 0 ? 'warn' : 'neutral'}
+                  label={`${validationState.report.issues.numWarnings} ${t.inspectionBay.validatorWarnings}`}
+                />
+                <StatusChip
+                  tone={validationState.report.issues.numInfos > 0 ? 'info' : 'neutral'}
+                  label={`${validationState.report.issues.numInfos} ${t.inspectionBay.validatorInfos}`}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsValidatorDropdownOpen((prev) => !prev)}
+                className="min-h-[44px] sm:min-h-0 px-2 py-1.5 sm:px-0 sm:py-0 inline-flex items-center gap-1 text-[11px] sm:text-[10px] font-mono-telemetry text-[#99EEFF] hover:text-white cursor-pointer"
+              >
+                <span>
+                  {isValidatorDropdownOpen
+                    ? t.inspectionBay.validatorHideMessages
+                    : t.inspectionBay.validatorShowMessages}{' '}
+                  ({validationState.report.issues.messages.length})
+                </span>
+                {isValidatorDropdownOpen ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </button>
+            </div>
+
+            {isValidatorDropdownOpen && (
+              <div className="max-h-44 overflow-y-auto rounded bg-[#162937]/90 border border-[#99EEFF]/25 p-2 space-y-1.5 font-mono-telemetry text-[10px]">
+                {validationState.report.issues.messages.length === 0 ? (
+                  <p className="text-emerald-300">{t.inspectionBay.validatorNoMessages}</p>
+                ) : (
+                  validationState.report.issues.messages.map((msg, idx) => {
+                    const sev = getSeverityChipProps(msg.severity);
+                    return (
+                      <div
+                        key={`${msg.code}-${idx}`}
+                        className="p-1.5 rounded bg-[#0e1b24]/85 border border-[#99EEFF]/15 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                          <StatusChip tone={sev.tone} label={sev.label} />
+                          <span className="text-[9px] text-slate-300 font-bold truncate">
+                            {msg.code}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-200 leading-snug break-words">
+                          {msg.message}
+                        </p>
+                        {(msg.pointer || typeof msg.offset === 'number') && (
+                          <p className="text-[9px] text-slate-400 break-all">
+                            {msg.pointer ?? `offset:${msg.offset}`}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+                {validationState.report.issues.truncated && (
+                  <p className="text-[9px] text-amber-300">
+                    {t.inspectionBay.validatorTruncated}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {validationState.status === 'error' && validationState.errorMessage && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <StatusChip tone="fail" label={t.inspectionBay.validatorSeverityError} />
+            <span className="text-[10px] font-mono-telemetry text-red-300 break-all">
+              {validationState.errorMessage}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="pt-2 border-t border-[#99EEFF]/20 flex items-center gap-2 text-[10px] text-slate-300">
+        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <span>
+          {language === 'es'
+            ? 'RoomEnvironment activo (Cero PBR oscuro)'
+            : 'RoomEnvironment active (No dark PBR)'}
+        </span>
+      </div>
+    </>
+  );
+
+  return (
+    <div
+      id="inspection-bay"
+      className={`relative w-full flex flex-col bg-[#162937] overflow-hidden ${
+        isStageMode
+          ? 'h-dvh-fallback min-h-dvh-fallback'
+          : 'h-full min-h-[68vh] min-h-[68dvh] sm:min-h-[340px] lg:min-h-[580px] border-y border-[#99EEFF]/30'
+      }`}
+    >
+      {/* Hidden shared file input for desktop dock + mobile "Más" bottom sheet */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".glb,.gltf,.obj,.stl,model/gltf-binary,model/gltf+json,application/octet-stream"
+        onChange={onFileInputChange}
+        className="hidden"
+      />
+
+      {/* Top Inspection Bay Header HUD (hidden in Stage Mode) */}
+      {!isStageMode && (
+        <div className="z-20 bg-[#0e1b24]/90 backdrop-blur-md border-b border-[#99EEFF]/25 px-3 sm:px-6 py-2.5 sm:py-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2.5 h-2.5 bg-[#F57E00] clip-tag-chamfer animate-pulse shrink-0" />
+              <span className="font-heading font-bold text-white tracking-wider text-xs sm:text-sm truncate">
+                VISOR DE INSPECCIÓN // INSPECTION BAY
+              </span>
+            </div>
+            <span className="text-slate-600 hidden sm:inline">|</span>
+            <span className="text-[#99EEFF] font-mono-telemetry hidden md:inline text-[11px]">
+              SHOWCASE 3D // VALIDACIÓN PBR &amp; DRACO
+            </span>
+          </div>
+
+          {/* Active Model Indicator HUD & Brief Mode Trigger */}
+          <div className="flex items-center gap-2 flex-wrap max-w-full min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClickSound();
+                setIsBriefModalOpen(true);
+              }}
+              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 sm:px-2.5 sm:py-1 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black border border-[#99EEFF]/45 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              title={t.hud.briefTooltip}
+            >
+              <Briefcase className="w-3.5 h-3.5" />
+              <span>{t.inspectionBay.briefBtn}</span>
+            </button>
+
+            <span className="text-slate-400 font-mono-telemetry text-[11px] hidden sm:inline">
+              {language === 'es' ? 'PROP EN VISOR:' : 'ACTIVE PROP:'}
+            </span>
+            <div className="min-h-[36px] max-w-full min-w-0 px-2.5 py-1 bg-[#244156]/90 border border-[#99EEFF]/40 text-[#99EEFF] rounded flex items-center gap-2 shadow-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] animate-pulse shrink-0" />
+              <span className="font-heading font-bold text-white text-xs truncate">
+                {activeModelTitle}
+              </span>
+              {isExplodeReadyBuiltin && (
+                <span className="hidden sm:inline px-1.5 py-0.2 bg-[#F57E00]/20 border border-[#F57E00]/50 text-[#F57E00] text-[9px] font-mono-telemetry rounded font-bold shrink-0">
+                  EXPLODE READY
                 </span>
               )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {/* < 640px Quick Horizontal Scrollable Model Selector */}
+      {!isStageMode && (
+        <div
+          aria-label={
+            language === 'es' ? 'Selector rápido de modelos 3D' : 'Quick 3D model selector'
+          }
+          className="sm:hidden z-20 w-full bg-[#0b1720]/95 border-b border-[#99EEFF]/20 px-3 py-1.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x shrink-0"
+        >
+          {Object.values(BLENDER_MODELS_REGISTRY).map((meta) => {
+            const isSelected = !uploadedModelName && activeModelId === meta.id;
+            return (
+              <button
+                key={meta.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClickSound();
+                  handleModelSelect(meta.id);
+                }}
+                className={`min-h-[44px] px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_10px_rgba(245,126,0,0.45)]'
+                    : 'bg-[#162937] text-slate-200 border-[#99EEFF]/30 active:border-[#99EEFF]'
+                }`}
+              >
+                {meta.title}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Main 3D Canvas Viewport */}
       <div
         ref={mountRef}
+        tabIndex={0}
+        aria-label={
+          language === 'es'
+            ? 'Visor 3D interactivo. Toca para bloquear el scroll y rotar el modelo.'
+            : 'Interactive 3D viewport. Tap to lock scroll and orbit the model.'
+        }
+        onFocus={() => {
+          setIsCanvasFocused(true);
+        }}
+        onBlur={() => {
+          setIsCanvasFocused(false);
+        }}
+        onPointerDown={(e) => {
+          // Only focus/lock when interacting directly with the canvas background/WebGL surface
+          const targetEl = e.target as HTMLElement | null;
+          if (targetEl && targetEl.closest('[data-canvas-ui="true"]')) {
+            return;
+          }
+          focusCanvas();
+        }}
         onDragOver={(e) => {
           e.preventDefault();
           setIsDragging(true);
@@ -2657,9 +3327,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           const file = e.dataTransfer.files?.[0];
           if (file) handleLoadFile(file);
         }}
-        className={`relative flex-1 w-full h-full min-h-[460px] select-none ${
-          isMeasureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
-        }`}
+        className={`relative flex-1 w-full h-full select-none outline-none ${
+          isStageMode ? 'min-h-0' : 'min-h-[48vh] min-h-[48dvh] sm:min-h-[250px] lg:min-h-[460px]'
+        } ${isTouchLocked ? 'touch-none overscroll-none' : 'touch-pan-y'} ${
+          isCanvasFocused && !isStageMode ? 'ring-2 ring-inset ring-[#99EEFF]/45' : ''
+        } ${isMeasureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
       >
         {/* Projected HTML Measurement Labels (Updated via DOM refs, zero setState per frame) */}
         <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
@@ -2691,18 +3363,89 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           )}
         </div>
 
-        {/* Active Measure Tool Tactical Hint */}
-        {isMeasureMode && (
-          <div className="pointer-events-none absolute top-4 right-4 z-20 px-3 py-1.5 rounded bg-[#0e1b24]/90 backdrop-blur-md border border-[#F57E00]/60 text-[11px] font-mono-telemetry text-slate-200 flex items-center gap-2 shadow-lg">
-            <Ruler className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
-            <span>
-              {pendingMeasurePoint ? t.inspectionBay.measureHintP2 : t.inspectionBay.measureHintP1}
-            </span>
+        {/* Touch Focus Lock / Scroll Unlock Indicator (only after model request on coarse pointer devices) */}
+        {!isStageMode && isCoarsePointer && (hasRequestedModel || Boolean(uploadedModelName)) && !pendingHeavyConfirm && (
+          <div
+            data-canvas-ui="true"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
+          >
+            {isCanvasFocused ? (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  soundEngine.playClickSound();
+                  blurCanvas();
+                }}
+                className="min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/60 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Unlock className="w-3.5 h-3.5 text-[#F57E00]" />
+                <span>
+                  {language === 'es' ? 'DESBLOQUEAR SCROLL' : 'UNLOCK SCROLL'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  soundEngine.playClickSound();
+                  focusCanvas();
+                }}
+                className="min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/85 backdrop-blur-md border border-[#99EEFF]/35 text-slate-200 font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#99EEFF]" />
+                <span>
+                  {language === 'es' ? 'ACTIVAR ÓRBITA 3D' : 'LOCK 3D ORBIT'}
+                </span>
+              </button>
+            )}
           </div>
         )}
+
+        {/* Active Measure Tool Tactical Hint */}
+        {isMeasureMode && !isStageMode && (
+          <div
+            data-canvas-ui="true"
+            className="absolute top-16 sm:top-4 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-[calc(100%-22rem)] z-20 px-3 py-1.5 rounded bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/60 text-[11px] font-mono-telemetry text-slate-200 flex items-center justify-between gap-2 shadow-lg pointer-events-auto"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Ruler className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
+              <span className="truncate">
+                {pendingMeasurePoint
+                  ? t.inspectionBay.measureHintP2
+                  : t.inspectionBay.measureHintP1}
+              </span>
+            </div>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                soundEngine.playClickSound();
+                if (pendingPointRef.current) {
+                  pendingPointRef.current = null;
+                  setPendingMeasurePoint(null);
+                } else {
+                  isMeasureModeRef.current = false;
+                  setIsMeasureMode(false);
+                }
+              }}
+              className="min-h-[36px] sm:min-h-0 px-2 py-1 rounded bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/40 text-[10px] font-bold shrink-0 cursor-pointer"
+            >
+              {pendingMeasurePoint
+                ? language === 'es'
+                  ? 'Cancelar P1'
+                  : 'Cancel P1'
+                : language === 'es'
+                  ? 'Salir'
+                  : 'Exit'}
+            </button>
+          </div>
+        )}
+
         {/* Drag & Drop Overlay */}
         {isDragging && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/90 backdrop-blur-md border-2 border-dashed border-[#F57E00] pointer-events-none">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/90 backdrop-blur-md border-2 border-dashed border-[#F57E00] pointer-events-none p-4 text-center">
             <Upload className="w-12 h-12 text-[#F57E00] animate-bounce mb-3" />
             <p className="text-base font-heading font-bold text-white">
               SOLTAR ASSET 3D PARA INSPECCIÓN
@@ -2715,12 +3458,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
         {/* WebGL Context Loss / Error State */}
         {webglError && (
-          <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#162937]/95 p-6 text-center">
+          <div
+            data-canvas-ui="true"
+            className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#162937]/95 p-6 text-center"
+          >
             <div className="p-5 bg-[#244156]/90 border border-[#F57E00]/60 rounded-xl max-w-md space-y-3 shadow-2xl">
               <div className="flex items-center justify-center gap-2 text-[#F57E00]">
                 <Activity className="w-5 h-5 animate-pulse" />
                 <span className="font-heading font-bold text-sm tracking-wide">
-                  {language === 'es' ? 'AVISO: CONTEXTO GRÁFICO WEBGL' : 'NOTICE: WEBGL GRAPHICS CONTEXT'}
+                  {language === 'es'
+                    ? 'AVISO: CONTEXTO GRÁFICO WEBGL'
+                    : 'NOTICE: WEBGL GRAPHICS CONTEXT'}
                 </span>
               </div>
               <p className="text-xs text-slate-300 font-mono-telemetry leading-relaxed">
@@ -2730,7 +3478,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               </p>
               <button
                 onClick={() => window.location.reload()}
-                className="px-4 py-2 bg-[#F57E00] hover:bg-[#ff8f1c] text-black font-heading font-bold text-xs rounded transition-all shadow-lg cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-[#F57E00] hover:bg-[#ff8f1c] text-black font-heading font-bold text-xs rounded transition-all shadow-lg cursor-pointer"
               >
                 {language === 'es' ? 'REINICIAR VISOR 3D' : 'RESTART 3D VIEWER'}
               </button>
@@ -2738,421 +3486,264 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           </div>
         )}
 
+        {/* Pre-Load On-Demand Card (0 .glb bytes downloaded until user requests) */}
+        {!hasRequestedModel && !isLoadingModel && !pendingHeavyConfirm && !uploadedModelName && !webglError && (
+          <div
+            data-canvas-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`absolute inset-0 ${isDesktopTelemetryCollapsed ? 'sm:left-0' : 'sm:left-80'} z-20 flex items-center justify-center p-4 pointer-events-none`}
+          >
+            <div className="pointer-events-auto w-full max-w-sm p-5 bg-[#0e1b24]/95 backdrop-blur-md border border-[#99EEFF]/45 clip-chamfer-45 shadow-[0_0_35px_rgba(9,18,24,0.85)] space-y-3 text-center">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#244156] border border-[#99EEFF]/30 text-[10px] font-mono-telemetry text-[#99EEFF] font-bold">
+                <Box className="w-3.5 h-3.5 text-[#F57E00]" />
+                <span>{t.inspectionBay.preloadZeroBytes}</span>
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-heading font-bold text-white text-base">
+                  {activeModelTitle}
+                </h3>
+                <p className="text-[11px] font-mono-telemetry text-slate-300">
+                  {BLENDER_MODELS_REGISTRY[activeModelId]?.fileName} ·{' '}
+                  <span className="text-[#F57E00] font-bold">
+                    {formatFileSizeMb(BLENDER_MODELS_REGISTRY[activeModelId]?.fileSizeBytes ?? null)}
+                  </span>
+                </p>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed font-sans">
+                {t.inspectionBay.preloadHint}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClickSound();
+                  void requestBuiltinModelLoad(activeModelId, isWireframe);
+                }}
+                className="w-full min-h-[44px] px-4 py-2.5 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center justify-center gap-2 transition-colors shadow-[0_0_18px_rgba(153,238,255,0.45)] cursor-pointer"
+              >
+                <Eye className="w-4 h-4 shrink-0" />
+                <span>{t.inspectionBay.preloadLoadBtn}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* > 3 MB Mobile Confirmation Card before fetch() */}
+        {pendingHeavyConfirm && (
+          <div
+            data-canvas-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={pendingHeavyConfirm.title}
+            className="absolute inset-0 z-30 flex items-center justify-center bg-[#091218]/75 backdrop-blur-sm p-4 pointer-events-auto"
+          >
+            <div className="w-full max-w-sm p-5 bg-[#0e1b24]/98 border-2 border-[#F57E00]/75 clip-chamfer-45 shadow-[0_0_40px_rgba(0,0,0,0.9)] space-y-3.5 text-center">
+              <div className="flex items-center justify-center gap-2 text-[#F57E00] font-mono-telemetry text-xs font-bold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{pendingHeavyConfirm.title}</span>
+              </div>
+              <p className="text-sm font-heading font-bold text-white leading-snug">
+                {t.inspectionBay.heavyConfirmPrefix}{' '}
+                <span className="text-[#F57E00]">
+                  {formatFileSizeMb(pendingHeavyConfirm.sizeBytes)}
+                </span>
+                . {t.inspectionBay.heavyConfirmSuffix}
+              </p>
+              <p className="text-[11px] font-mono-telemetry text-slate-300 leading-relaxed">
+                {pendingHeavyConfirm.fileName} · {t.inspectionBay.heavyConfirmQuestion}
+              </p>
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCancelHeavyModel}
+                  className="flex-1 min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2d516b] text-slate-200 border border-[#99EEFF]/35 font-mono-telemetry text-xs font-bold cursor-pointer transition-colors"
+                >
+                  {t.inspectionBay.heavyCancelBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmHeavyModel}
+                  className="flex-1 min-h-[44px] px-3 py-2 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold text-xs cursor-pointer transition-colors shadow-lg"
+                >
+                  {t.inspectionBay.heavyLoadBtn}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Loading Overlay */}
         {isLoadingModel && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/85 backdrop-blur-sm pointer-events-none">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/85 backdrop-blur-sm pointer-events-none p-4 text-center">
             <Activity className="w-10 h-10 text-[#F57E00] animate-spin mb-3" />
             <p className="text-sm font-heading font-bold text-white tracking-wide">
               DECODIFICANDO Y NORMALIZANDO ASSET 3D...
             </p>
             <p className="text-xs text-[#99EEFF] font-mono-telemetry mt-1">
-              Invocando DRACOLoader oficial Google CDN & RoomEnvironment
+              Invocando DRACOLoader oficial Google CDN &amp; RoomEnvironment
             </p>
           </div>
         )}
 
-        {/* Floating Telemetry Box (Mandato Grimoire) */}
-        <div className="absolute top-4 left-4 z-20 w-72 sm:w-80 max-h-[calc(100%-2rem)] overflow-y-auto bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/30 clip-chamfer-45 p-3.5 text-xs space-y-2.5 shadow-xl pointer-events-auto">
-          <div className="flex items-center justify-between pb-2 border-b border-[#99EEFF]/20">
-            <div className="flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-[#F57E00]" />
-              <span className="font-heading font-bold text-white text-[11px]">
-                {language === 'es' ? 'TELEMETRÍA TÉCNICA' : 'TECHNICAL TELEMETRY'}
-              </span>
-            </div>
-            <span
-              className={`text-[10px] px-1.5 py-0.5 rounded font-mono-telemetry border whitespace-nowrap shrink-0 ${
-                perfStats.fps >= 55
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                  : perfStats.fps >= 30
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                    : 'bg-red-500/20 text-red-300 border-red-500/40'
-              }`}
-            >
-              {perfStats.fps} FPS · {perfStats.frameTimeMs.toFixed(1)} ms
+        {/* < 640px Collapsed Telemetry Trigger Button (opens slide-up Bottom Sheet) */}
+        {!isStageMode && (
+          <button
+            type="button"
+            data-canvas-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              soundEngine.playClickSound();
+              setIsMobileMoreOpen(false);
+              setIsMobileTelemetryOpen(true);
+            }}
+            aria-expanded={isMobileTelemetryOpen}
+            className="sm:hidden absolute top-3 left-3 z-20 min-h-[44px] px-3 py-2 rounded-lg bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/45 text-xs font-mono-telemetry text-white shadow-xl flex items-center gap-2 pointer-events-auto cursor-pointer"
+          >
+            <Cpu className="w-4 h-4 text-[#F57E00] shrink-0" />
+            <span className="font-bold">{perfStats.fps} FPS</span>
+            <StatusChip
+              size="sm"
+              tone={getStatusTone(auditEvaluation.globalVerdict)}
+              label={getStatusLabel(auditEvaluation.globalVerdict)}
+            />
+            <span className="text-[10px] text-[#99EEFF] font-bold">
+              {language === 'es' ? 'TELEMETRÍA' : 'TELEMETRY'}
             </span>
-          </div>
+          </button>
+        )}
 
-          <div className="space-y-1 font-mono-telemetry text-[11px]">
-            <div className="flex justify-between items-center text-slate-300">
-              <span className="text-slate-400">{t.inspectionBay.vertices}:</span>
-              <span className="text-[#99EEFF] font-bold">
-                {stats.vertices !== null ? stats.vertices.toLocaleString() : '—'}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-slate-300">
-              <span className="text-slate-400">{t.inspectionBay.triangles} / TRIS:</span>
-              <span className="text-[#F57E00] font-bold">
-                {stats.triangles !== null ? stats.triangles.toLocaleString() : '—'}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-slate-300">
-              <span className="text-slate-400">{t.inspectionBay.drawCalls}:</span>
-              <span className="text-white font-bold">
-                {stats.drawCalls !== null ? stats.drawCalls : '—'}
-              </span>
-            </div>
-            <div className="pt-1 border-t border-[#99EEFF]/15 space-y-0.5">
-              <div className="flex justify-between items-center text-slate-300 gap-2">
-                <span className="text-slate-400">
-                  {language === 'es' ? 'Dim. (1u = 1 m):' : 'Dim. (1u = 1 m):'}
-                </span>
-                <span className="text-[#99EEFF] font-bold text-right">
-                  {stats.dimensionsMeters
-                    ? `${stats.dimensionsMeters.x.toFixed(2)} × ${stats.dimensionsMeters.y.toFixed(2)} × ${stats.dimensionsMeters.z.toFixed(2)} m`
-                    : '—'}
+        {/* >= 640px Floating Telemetry Box (expanded by default; collapsible on short viewports) */}
+        {!isStageMode && (
+          <div
+            data-canvas-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="hidden sm:block absolute top-3 sm:top-4 left-3 sm:left-4 z-20 w-72 md:w-80 max-h-[calc(100%-1.5rem)] overflow-y-auto overscroll-contain bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/30 clip-chamfer-45 p-3 sm:p-3.5 text-xs space-y-2.5 shadow-xl pointer-events-auto"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#99EEFF]/20">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cpu className="w-4 h-4 text-[#F57E00] shrink-0" />
+                <span className="font-heading font-bold text-white text-[11px] truncate">
+                  {language === 'es' ? 'TELEMETRÍA TÉCNICA' : 'TECHNICAL TELEMETRY'}
                 </span>
               </div>
-              <div className="text-[9px] text-[#F57E00] font-bold tracking-wider uppercase">
-                {language === 'es' ? 'ESCALA VISUAL NORMALIZADA' : 'VISUAL SCALE NORMALIZED'}
-              </div>
-            </div>
-            <div className="flex justify-between items-center text-slate-300">
-              <span className="text-slate-400">{t.inspectionBay.dracoStatus}:</span>
-              <span
-                className={`font-semibold text-[10px] ${
-                  stats.dracoStatus.includes('DRACO v1.5.6')
-                    ? 'text-emerald-400'
-                    : 'text-slate-300'
-                }`}
-              >
-                {stats.dracoStatus}
-              </span>
-            </div>
-            {isExplodedView && (
-              <div className="flex justify-between items-center text-slate-200 pt-1 border-t border-[#F57E00]/40">
-                <span className="text-[#F57E00] font-bold">
-                  {language === 'es' ? 'DESPIECE:' : 'EXPLOSION:'}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-mono-telemetry border whitespace-nowrap ${
+                    perfStats.fps >= 55
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : perfStats.fps >= 30
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        : 'bg-red-500/20 text-red-300 border-red-500/40'
+                  }`}
+                >
+                  {perfStats.fps} FPS · {perfStats.frameTimeMs.toFixed(1)} ms
                 </span>
-                <span className="text-[#99EEFF] font-bold">
-                  {Math.round(explodeFactor * 100)}% ({activeExplodedCount} {language === 'es' ? 'piezas' : 'parts'})
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Auditoría Khronos 3D Commerce: Selector de Perfil + Tabla PASA/REVISAR/FALLA */}
-          <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
-            <div className="flex items-center justify-between gap-1.5 flex-wrap">
-              <span className="font-heading font-bold text-[10px] tracking-wider text-[#99EEFF] uppercase">
-                {t.inspectionBay.auditTitle}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <StatusChip
-                  size="sm"
-                  tone={getStatusTone(auditEvaluation.globalVerdict)}
-                  label={`${t.inspectionBay.auditVerdictLabel} ${getStatusLabel(
-                    auditEvaluation.globalVerdict
-                  )}`}
-                />
                 <button
                   type="button"
-                  onClick={handleOpenAuditReport}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-mono-telemetry text-[10px] font-bold transition-colors shadow-sm cursor-pointer"
-                  title={t.inspectionBay.reportTitle}
+                  onClick={() => setIsDesktopTelemetryCollapsed((prev) => !prev)}
+                  aria-expanded={!isDesktopTelemetryCollapsed}
+                  aria-label={
+                    isDesktopTelemetryCollapsed
+                      ? language === 'es'
+                        ? 'Expandir telemetría'
+                        : 'Expand telemetry'
+                      : language === 'es'
+                        ? 'Colapsar telemetría'
+                        : 'Collapse telemetry'
+                  }
+                  className="p-1 rounded bg-[#244156]/80 hover:bg-[#2d516b] text-[#99EEFF] border border-[#99EEFF]/30 cursor-pointer"
                 >
-                  <FileText className="w-3 h-3" />
-                  <span>{t.inspectionBay.reportBtn}</span>
+                  {isDesktopTelemetryCollapsed ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  )}
                 </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 font-mono-telemetry text-[10px]">
-              <label htmlFor="audit-profile-select" className="text-slate-400 shrink-0">
-                {t.inspectionBay.auditProfileLabel}
-              </label>
-              <select
-                id="audit-profile-select"
-                value={auditProfileId}
-                onChange={(e) => {
-                  if (isAuditProfileId(e.target.value)) {
-                    handleAuditProfileChange(e.target.value);
-                  }
-                }}
-                className="w-full bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 rounded px-2 py-1 text-[10px] font-bold focus:outline-none focus:border-[#F57E00] cursor-pointer"
-              >
-                {AUDIT_PROFILE_LIST.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {language === 'es' ? profile.labelEs : profile.labelEn}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <table className="w-full font-mono-telemetry text-[10px] border-collapse">
-              <tbody>
-                <tr className="border-b border-[#99EEFF]/10">
-                  <td className="py-1 text-slate-400">{t.inspectionBay.auditWeight}</td>
-                  <td className="py-1 text-right text-slate-200 pr-2">
-                    {formatFileSizeMb(auditEvaluation.criteria.fileSizeBytes.value)} /{' '}
-                    {(auditEvaluation.criteria.fileSizeBytes.limit / BYTES_PER_MB).toFixed(1)} MB
-                  </td>
-                  <td className="py-1 text-right">
-                    <StatusChip
-                      tone={getStatusTone(auditEvaluation.criteria.fileSizeBytes.status)}
-                      label={getStatusLabel(auditEvaluation.criteria.fileSizeBytes.status)}
-                    />
-                  </td>
-                </tr>
-                <tr className="border-b border-[#99EEFF]/10">
-                  <td className="py-1 text-slate-400">
-                    {language === 'es' ? 'Triángulos' : 'Triangles'}
-                  </td>
-                  <td className="py-1 text-right text-slate-200 pr-2">
-                    {auditEvaluation.criteria.triangles.value !== null
-                      ? auditEvaluation.criteria.triangles.value.toLocaleString()
-                      : '—'}{' '}
-                    / {auditEvaluation.criteria.triangles.limit.toLocaleString()}
-                  </td>
-                  <td className="py-1 text-right">
-                    <StatusChip
-                      tone={getStatusTone(auditEvaluation.criteria.triangles.status)}
-                      label={getStatusLabel(auditEvaluation.criteria.triangles.status)}
-                    />
-                  </td>
-                </tr>
-                <tr className="border-b border-[#99EEFF]/10">
-                  <td className="py-1 text-slate-400">Draw Calls</td>
-                  <td className="py-1 text-right text-slate-200 pr-2">
-                    {auditEvaluation.criteria.drawCalls.value !== null
-                      ? auditEvaluation.criteria.drawCalls.value
-                      : '—'}{' '}
-                    / &lt;{auditEvaluation.criteria.drawCalls.target} ({auditEvaluation.criteria.drawCalls.limit})
-                  </td>
-                  <td className="py-1 text-right">
-                    <StatusChip
-                      tone={getStatusTone(auditEvaluation.criteria.drawCalls.status)}
-                      label={getStatusLabel(auditEvaluation.criteria.drawCalls.status)}
-                    />
-                  </td>
-                </tr>
-                <tr className="border-b border-[#99EEFF]/10">
-                  <td className="py-1 text-slate-400">{t.inspectionBay.auditMaxTex}</td>
-                  <td className="py-1 text-right text-slate-200 pr-2">
-                    {auditEvaluation.criteria.maxTextureResolution.value !== null
-                      ? `${auditEvaluation.criteria.maxTextureResolution.value} px`
-                      : '—'}{' '}
-                    / {auditEvaluation.criteria.maxTextureResolution.limit} px
-                  </td>
-                  <td className="py-1 text-right">
-                    <StatusChip
-                      tone={getStatusTone(auditEvaluation.criteria.maxTextureResolution.status)}
-                      label={getStatusLabel(auditEvaluation.criteria.maxTextureResolution.status)}
-                    />
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-1 text-slate-400">{t.inspectionBay.auditGltfValidator}</td>
-                  <td className="py-1 text-right text-slate-200 pr-2">
-                    {validationState.status === 'not_applicable'
-                      ? t.inspectionBay.validatorNotApplicable
-                      : auditEvaluation.criteria.gltfErrors.value !== null
-                        ? `${auditEvaluation.criteria.gltfErrors.value} / 0 ${t.inspectionBay.validatorErrors}`
-                        : t.inspectionBay.validatorPending}
-                  </td>
-                  <td className="py-1 text-right">
-                    <StatusChip
-                      tone={getStatusTone(auditEvaluation.criteria.gltfErrors.status)}
-                      label={getStatusLabel(auditEvaluation.criteria.gltfErrors.status)}
-                    />
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            {!isDesktopTelemetryCollapsed && telemetryBodyContent}
           </div>
-
-          {/* Chip VALIDADOR KHRONOS + Desplegable de Mensajes */}
-          <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <FileCheck2 className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
-                <span className="font-heading font-bold text-[10px] tracking-wider text-white truncate">
-                  {t.inspectionBay.validatorTitle}
-                </span>
-              </div>
-              {validationState.status === 'not_applicable' ? (
-                <StatusChip tone="neutral" label={t.inspectionBay.validatorNotApplicable} />
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleManualValidate}
-                  disabled={
-                    isLoadingModel ||
-                    validationState.status === 'validating' ||
-                    !latestAssetBufferRef.current?.buffer
-                  }
-                  className="px-2 py-0.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/45 hover:border-[#F57E00] font-mono-telemetry text-[10px] font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  {validationState.status === 'validating'
-                    ? t.inspectionBay.validatorRunning
-                    : t.inspectionBay.validatorBtn}
-                </button>
-              )}
-            </div>
-
-            {validationState.status === 'ready' && validationState.report && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <StatusChip
-                      tone={validationState.report.issues.numErrors > 0 ? 'fail' : 'pass'}
-                      label={`${validationState.report.issues.numErrors} ${t.inspectionBay.validatorErrors}`}
-                    />
-                    <StatusChip
-                      tone={validationState.report.issues.numWarnings > 0 ? 'warn' : 'neutral'}
-                      label={`${validationState.report.issues.numWarnings} ${t.inspectionBay.validatorWarnings}`}
-                    />
-                    <StatusChip
-                      tone={validationState.report.issues.numInfos > 0 ? 'info' : 'neutral'}
-                      label={`${validationState.report.issues.numInfos} ${t.inspectionBay.validatorInfos}`}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsValidatorDropdownOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-[10px] font-mono-telemetry text-[#99EEFF] hover:text-white cursor-pointer"
-                  >
-                    <span>
-                      {isValidatorDropdownOpen
-                        ? t.inspectionBay.validatorHideMessages
-                        : t.inspectionBay.validatorShowMessages}{' '}
-                      ({validationState.report.issues.messages.length})
-                    </span>
-                    {isValidatorDropdownOpen ? (
-                      <ChevronUp className="w-3 h-3" />
-                    ) : (
-                      <ChevronDown className="w-3 h-3" />
-                    )}
-                  </button>
-                </div>
-
-                {isValidatorDropdownOpen && (
-                  <div className="max-h-44 overflow-y-auto rounded bg-[#162937]/90 border border-[#99EEFF]/25 p-2 space-y-1.5 font-mono-telemetry text-[10px]">
-                    {validationState.report.issues.messages.length === 0 ? (
-                      <p className="text-emerald-300">{t.inspectionBay.validatorNoMessages}</p>
-                    ) : (
-                      validationState.report.issues.messages.map((msg, idx) => {
-                        const sev = getSeverityChipProps(msg.severity);
-                        return (
-                          <div
-                            key={`${msg.code}-${idx}`}
-                            className="p-1.5 rounded bg-[#0e1b24]/85 border border-[#99EEFF]/15 space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                              <StatusChip tone={sev.tone} label={sev.label} />
-                              <span className="text-[9px] text-slate-300 font-bold truncate">
-                                {msg.code}
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-slate-200 leading-snug break-words">
-                              {msg.message}
-                            </p>
-                            {(msg.pointer || typeof msg.offset === 'number') && (
-                              <p className="text-[9px] text-slate-400 break-all">
-                                {msg.pointer ?? `offset:${msg.offset}`}
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })
-                    )}
-                    {validationState.report.issues.truncated && (
-                      <p className="text-[9px] text-amber-300">
-                        {t.inspectionBay.validatorTruncated}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {validationState.status === 'error' && validationState.errorMessage && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <StatusChip tone="fail" label={t.inspectionBay.validatorSeverityError} />
-                <span className="text-[10px] font-mono-telemetry text-red-300 break-all">
-                  {validationState.errorMessage}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="pt-2 border-t border-[#99EEFF]/20 flex items-center gap-2 text-[10px] text-slate-300">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>{language === 'es' ? 'RoomEnvironment activo (Cero PBR oscuro)' : 'RoomEnvironment active (No dark PBR)'}</span>
-          </div>
-        </div>
+        )}
 
         {/* Upload Error Alert */}
-        {uploadError && (
-          <div className="absolute top-4 right-4 z-20 max-w-sm bg-red-950/80 border border-red-500/50 p-3 rounded-lg text-xs text-red-200 flex items-start gap-2 shadow-2xl">
+        {uploadError && !isStageMode && (
+          <div
+            data-canvas-ui="true"
+            className="absolute top-16 sm:top-4 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:max-w-sm bg-red-950/90 border border-red-500/50 p-3 rounded-lg text-xs text-red-200 flex items-start gap-2 shadow-2xl pointer-events-auto"
+          >
             <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <span className="font-bold block">{language === 'es' ? 'Error de Carga' : 'Upload Error'}</span>
-              <span className="text-[11px] leading-tight">{uploadError}</span>
+            <div className="flex-1 min-w-0">
+              <span className="font-bold block">
+                {language === 'es' ? 'Error de Carga' : 'Upload Error'}
+              </span>
+              <span className="text-[11px] leading-tight break-words">{uploadError}</span>
             </div>
-            <button onClick={() => setUploadError(null)} className="text-red-400 hover:text-white">
-              <X className="w-3.5 h-3.5" />
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              aria-label={language === 'es' ? 'Cerrar aviso' : 'Close notice'}
+              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center text-red-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
         )}
       </div>
 
-      {/* Bottom Inspection Bay Tactical Dock */}
-      <div className="z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-xs">
-        <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
-          {/* Wireframe toggle with Tangerine styling */}
+      {/* < 640px Bottom Tactical Icon Bar (>= 44px targets + Más sheet trigger) */}
+      {!isStageMode && (
+        <div
+          aria-label={language === 'es' ? 'Herramientas del visor 3D' : '3D Viewer Tools'}
+          className="flex sm:hidden z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] items-center justify-around gap-1 text-[9px] font-mono-telemetry font-bold"
+        >
           <button
+            type="button"
             onClick={handleToggleWireframe}
-            className={`px-3 py-1.5 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all ${
+            className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               isWireframe
-                ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
-                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+                ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
-            <span>WIREFRAME [{isWireframe ? 'ON' : 'OFF'}]</span>
+            <Layers className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full">WIRE</span>
           </button>
 
-          {/* Rotación 360° Option Toggle */}
           <button
+            type="button"
             onClick={() => {
               soundEngine.playClickSound();
               const next = !autoRotate;
               setAutoRotate(next);
               autoRotateRef.current = next;
             }}
-            className={`px-3 py-1.5 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
+            className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               autoRotate
-                ? 'bg-[#99EEFF] text-black border-[#99EEFF] shadow-[0_0_12px_rgba(153,238,255,0.5)]'
-                : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF] hover:text-white'
+                ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
             }`}
-            title={
-              language === 'es'
-                ? 'Activar o pausar animación de rotación en 360 grados'
-                : 'Toggle 360° turntable asset rotation animation'
-            }
           >
             <RotateCw
-              className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`}
+              className={`w-4 h-4 shrink-0 ${autoRotate ? 'animate-spin' : ''}`}
               style={autoRotate ? { animationDuration: '4s' } : undefined}
             />
-            <span>
-              {language === 'es' ? 'ROTACIÓN 360°' : '360° ROTATION'} [{autoRotate ? 'ON' : 'OFF'}]
+            <span className="truncate max-w-full">360°</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetCamera}
+            className="min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-[#244156] text-slate-200 border-[#99EEFF]/30 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4 text-[#99EEFF] shrink-0" />
+            <span className="truncate max-w-full">
+              {language === 'es' ? 'CENTRAR' : 'RESET'}
             </span>
           </button>
 
-          {/* Reset Camera */}
           <button
-            onClick={handleResetCamera}
-            className="px-3 py-1.5 rounded bg-[#244156] hover:bg-[#2e526d] text-slate-200 border border-[#99EEFF]/30 flex items-center gap-1.5 font-mono-telemetry transition-colors"
-            title={language === 'es' ? 'Centrar perspectiva' : 'Reset perspective'}
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-[#99EEFF]" />
-            <span>{language === 'es' ? 'CENTRAR' : 'RESET'}</span>
-          </button>
-
-          {/* MEDIR Toggle Button */}
-          <button
+            type="button"
             onClick={() => {
               soundEngine.playClickSound();
               const next = !isMeasureMode;
@@ -3163,216 +3754,659 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 setPendingMeasurePoint(null);
               }
             }}
-            className={`px-3 py-1.5 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
+            className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               isMeasureMode
-                ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
-                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+                ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
             }`}
-            title={
-              language === 'es'
-                ? 'Medir distancias reales sobre el modelo 3D (Esc cancela)'
-                : 'Measure real distances on the 3D model (Esc cancels)'
-            }
           >
-            <Ruler className="w-3.5 h-3.5" />
-            <span>
-              {t.inspectionBay.measureTool} [{isMeasureMode ? 'ON' : 'OFF'}]
-            </span>
+            <Ruler className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full">{t.inspectionBay.measureTool}</span>
           </button>
 
-          {/* Clear Measurements Button */}
-          {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
+          {pendingMeasurePoint ? (
             <button
+              type="button"
               onClick={() => {
                 soundEngine.playClickSound();
                 pendingPointRef.current = null;
                 setPendingMeasurePoint(null);
-                clearMeasurements(activeModelKey);
               }}
-              className="px-3 py-1.5 rounded bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-400/50 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors cursor-pointer"
-              title={
-                language === 'es'
-                  ? 'Borrar todas las mediciones del modelo actual'
-                  : 'Clear all measurements for current model'
-              }
+              className="min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-red-950/80 text-red-200 border-red-400/60 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5 text-red-400" />
-              <span>
-                {t.inspectionBay.measureClear}
-                {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
+              <X className="w-4 h-4 text-red-300 shrink-0" />
+              <span className="truncate max-w-full">
+                {language === 'es' ? 'P1' : 'CNCL'}
               </span>
             </button>
-          )}
-
-          {/* Exposure slider */}
-          <div className="flex items-center gap-2 text-slate-300 font-mono-telemetry text-[11px] bg-[#244156]/60 px-2.5 py-1 rounded border border-[#99EEFF]/20">
-            <Sun className="w-3.5 h-3.5 text-[#F57E00]" />
-            <span>EXP:</span>
-            <input
-              type="range"
-              min="0.6"
-              max="2.2"
-              step="0.1"
-              value={exposure}
-              onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                setExposure(val);
-                if (sceneRefs.current.renderer) {
-                  sceneRefs.current.renderer.toneMappingExposure = val;
-                }
-              }}
-              className="w-16 accent-[#F57E00]"
-            />
-          </div>
-
-          {/* Exploded View Toggle Button */}
-          <span
-            className="inline-flex"
-            title={
-              activeExplodedCount < 2
-                ? 'Modelo de una sola malla; sin piezas separables'
-                : language === 'es'
-                  ? 'Alternar vista explosionada de componentes'
-                  : 'Toggle exploded view'
-            }
-          >
+          ) : (
             <button
-              onClick={handleToggleExplodedView}
-              disabled={activeExplodedCount < 2}
-              className={`px-3 py-1.5 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all ${
+              type="button"
+              onClick={() => {
+                if (activeExplodedCount < 2) {
+                  setIsMobileMoreOpen(true);
+                  return;
+                }
+                handleToggleExplodedView();
+              }}
+              aria-disabled={activeExplodedCount < 2}
+              className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                 activeExplodedCount < 2
-                  ? 'bg-[#244156]/40 text-slate-500 border-slate-600/40 cursor-not-allowed opacity-60'
+                  ? 'bg-[#244156]/45 text-slate-500 border-slate-600/40'
                   : isExplodedView
-                    ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.6)]'
-                    : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+                    ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                    : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
               }`}
             >
-              <Split className="w-3.5 h-3.5" />
-              <span>
-                {language === 'es' ? 'VISTA EXPLOSIONADA' : 'EXPLODED VIEW'}
-                {activeExplodedCount > 0 ? ` [${activeExplodedCount}]` : ''}
+              <Split className="w-4 h-4 shrink-0" />
+              <span className="truncate max-w-full">
+                {language === 'es' ? 'DESPIECE' : 'EXPLD'}
               </span>
             </button>
-          </span>
+          )}
 
-          {/* Sub-bar for Exploded View Slider and Controls */}
-          {isExplodedView && (
-            <div className="flex items-center gap-2 bg-[#162937]/95 px-3 py-1 rounded border border-[#F57E00]/40 flex-wrap animate-fadeIn">
-              <span className="font-mono-telemetry text-[11px] text-[#F57E00] font-bold min-w-[34px]">
-                {Math.round(explodeFactor * 100)}%
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClickSound();
+              setIsMobileTelemetryOpen(false);
+              setIsMobileMoreOpen(true);
+            }}
+            aria-expanded={isMobileMoreOpen}
+            className={`relative min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              isMobileMoreOpen
+                ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/45'
+            }`}
+          >
+            <Sliders className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full">
+              {language === 'es' ? 'MÁS' : 'MORE'}
+            </span>
+            {(isExplodedView || visibleMeasurements.length > 0) && (
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#F57E00]" />
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* >= 640px Bottom Inspection Bay Tactical Dock */}
+      {!isStageMode && (
+        <div className="hidden sm:flex z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-4 sm:px-6 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
+            {/* Wireframe toggle with Tangerine styling */}
+            <button
+              onClick={handleToggleWireframe}
+              className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
+                isWireframe
+                  ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
+                  : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>WIREFRAME [{isWireframe ? 'ON' : 'OFF'}]</span>
+            </button>
+
+            {/* Rotación 360° Option Toggle */}
+            <button
+              onClick={() => {
+                soundEngine.playClickSound();
+                const next = !autoRotate;
+                setAutoRotate(next);
+                autoRotateRef.current = next;
+              }}
+              className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
+                autoRotate
+                  ? 'bg-[#99EEFF] text-black border-[#99EEFF] shadow-[0_0_12px_rgba(153,238,255,0.5)]'
+                  : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF] hover:text-white'
+              }`}
+              title={
+                language === 'es'
+                  ? 'Activar o pausar animación de rotación en 360 grados'
+                  : 'Toggle 360° turntable asset rotation animation'
+              }
+            >
+              <RotateCw
+                className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`}
+                style={autoRotate ? { animationDuration: '4s' } : undefined}
+              />
+              <span>
+                {language === 'es' ? 'ROTACIÓN 360°' : '360° ROTATION'} [{autoRotate ? 'ON' : 'OFF'}]
               </span>
+            </button>
+
+            {/* Reset Camera */}
+            <button
+              onClick={handleResetCamera}
+              className="min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2e526d] text-slate-200 border border-[#99EEFF]/30 flex items-center gap-1.5 font-mono-telemetry transition-colors cursor-pointer"
+              title={language === 'es' ? 'Centrar perspectiva' : 'Reset perspective'}
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#99EEFF]" />
+              <span>{language === 'es' ? 'CENTRAR' : 'RESET'}</span>
+            </button>
+
+            {/* MEDIR Toggle Button */}
+            <button
+              onClick={() => {
+                soundEngine.playClickSound();
+                const next = !isMeasureMode;
+                isMeasureModeRef.current = next;
+                setIsMeasureMode(next);
+                if (!next) {
+                  pendingPointRef.current = null;
+                  setPendingMeasurePoint(null);
+                }
+              }}
+              className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
+                isMeasureMode
+                  ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
+                  : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+              }`}
+              title={
+                language === 'es'
+                  ? 'Medir distancias reales sobre el modelo 3D (Esc cancela)'
+                  : 'Measure real distances on the 3D model (Esc cancels)'
+              }
+            >
+              <Ruler className="w-3.5 h-3.5" />
+              <span>
+                {t.inspectionBay.measureTool} [{isMeasureMode ? 'ON' : 'OFF'}]
+              </span>
+            </button>
+
+            {/* Touch equivalent for cancelling pending P1 */}
+            {pendingMeasurePoint && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClickSound();
+                  pendingPointRef.current = null;
+                  setPendingMeasurePoint(null);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded bg-amber-950/80 hover:bg-amber-900/80 text-amber-200 border border-[#F57E00]/60 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5 text-[#F57E00]" />
+                <span>{language === 'es' ? 'CANCELAR P1 [ESC]' : 'CANCEL P1 [ESC]'}</span>
+              </button>
+            )}
+
+            {/* Clear Measurements Button */}
+            {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
+              <button
+                onClick={() => {
+                  soundEngine.playClickSound();
+                  pendingPointRef.current = null;
+                  setPendingMeasurePoint(null);
+                  clearMeasurements(activeModelKey);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-400/50 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors cursor-pointer"
+                title={
+                  language === 'es'
+                    ? 'Borrar todas las mediciones del modelo actual'
+                    : 'Clear all measurements for current model'
+                }
+              >
+                <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                <span>
+                  {t.inspectionBay.measureClear}
+                  {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
+                </span>
+              </button>
+            )}
+
+            {/* Exposure slider */}
+            <div className="min-h-[44px] flex items-center gap-2 text-slate-300 font-mono-telemetry text-[11px] bg-[#244156]/60 px-2.5 py-1.5 rounded border border-[#99EEFF]/20">
+              <Sun className="w-3.5 h-3.5 text-[#F57E00]" />
+              <span>EXP:</span>
               <input
                 type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={explodeFactor}
-                onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
-                className="w-20 sm:w-28 accent-[#F57E00] cursor-pointer"
-                title={language === 'es' ? 'Ajustar distancia de despiece' : 'Adjust explosion distance'}
+                min="0.6"
+                max="2.2"
+                step="0.1"
+                value={exposure}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setExposure(val);
+                  if (sceneRefs.current.renderer) {
+                    sceneRefs.current.renderer.toneMappingExposure = val;
+                  }
+                }}
+                className="w-16 touch-none accent-[#F57E00]"
               />
+            </div>
 
-              {/* Auto cycle button */}
+            {/* Exploded View Toggle Button */}
+            <span
+              className="inline-flex"
+              title={
+                activeExplodedCount < 2
+                  ? 'Modelo de una sola malla; sin piezas separables'
+                  : language === 'es'
+                    ? 'Alternar vista explosionada de componentes'
+                    : 'Toggle exploded view'
+              }
+            >
               <button
-                onClick={handleToggleAutoExplode}
-                className={`px-2 py-0.5 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all ${
-                  autoExplode
-                    ? 'bg-[#99EEFF] text-black font-bold border-[#99EEFF]'
-                    : 'bg-[#244156] text-slate-300 border-[#99EEFF]/20 hover:border-[#99EEFF]'
+                onClick={handleToggleExplodedView}
+                disabled={activeExplodedCount < 2}
+                className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all ${
+                  activeExplodedCount < 2
+                    ? 'bg-[#244156]/40 text-slate-500 border-slate-600/40 cursor-not-allowed opacity-60'
+                    : isExplodedView
+                      ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.6)] cursor-pointer'
+                      : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF] cursor-pointer'
                 }`}
-                title={language === 'es' ? 'Ciclo continuo de ensamblaje' : 'Auto cycle assembly'}
               >
-                {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                <span>AUTO</span>
+                <Split className="w-3.5 h-3.5" />
+                <span>
+                  {language === 'es' ? 'VISTA EXPLOSIONADA' : 'EXPLODED VIEW'}
+                  {activeExplodedCount > 0 ? ` [${activeExplodedCount}]` : ''}
+                </span>
               </button>
+            </span>
 
-              {/* CAD guide lines toggle */}
-              <button
-                onClick={() => setShowGuideLines(!showGuideLines)}
-                className={`px-2 py-0.5 rounded text-[10px] font-mono-telemetry border transition-all ${
-                  showGuideLines
-                    ? 'bg-[#244156] text-[#99EEFF] font-bold border-[#99EEFF]/50'
-                    : 'bg-[#244156]/50 text-slate-400 border-transparent'
-                }`}
-                title={language === 'es' ? 'Líneas vectoriales de anclaje CAD' : 'CAD guide lines'}
-              >
-                CAD
-              </button>
+            {/* Sub-bar for Exploded View Slider and Controls */}
+            {isExplodedView && (
+              <div className="min-h-[44px] flex items-center gap-2 bg-[#162937]/95 px-3 py-1.5 rounded border border-[#F57E00]/40 flex-wrap animate-fadeIn">
+                <span className="font-mono-telemetry text-[11px] text-[#F57E00] font-bold min-w-[34px]">
+                  {Math.round(explodeFactor * 100)}%
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={explodeFactor}
+                  onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
+                  className="w-20 sm:w-28 touch-none accent-[#F57E00] cursor-pointer"
+                  title={
+                    language === 'es'
+                      ? 'Ajustar distancia de despiece'
+                      : 'Adjust explosion distance'
+                  }
+                />
 
-              {/* Layer mode switch for Apartment / Phone */}
-              {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
+                {/* Auto cycle button */}
                 <button
-                  onClick={() => {
-                    if (activeModelId === 'FUSION_CORE') {
-                      handleToggleApartmentDecomposed(!isDecomposedStructure);
-                    } else {
-                      handleTogglePhoneDecomposed(!isDecomposedStructure);
+                  onClick={handleToggleAutoExplode}
+                  className={`min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all cursor-pointer ${
+                    autoExplode
+                      ? 'bg-[#99EEFF] text-black font-bold border-[#99EEFF]'
+                      : 'bg-[#244156] text-slate-300 border-[#99EEFF]/20 hover:border-[#99EEFF]'
+                  }`}
+                  title={language === 'es' ? 'Ciclo continuo de ensamblaje' : 'Auto cycle assembly'}
+                >
+                  {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  <span>AUTO</span>
+                </button>
+
+                {/* CAD guide lines toggle */}
+                <button
+                  onClick={() => setShowGuideLines(!showGuideLines)}
+                  className={`min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border transition-all cursor-pointer ${
+                    showGuideLines
+                      ? 'bg-[#244156] text-[#99EEFF] font-bold border-[#99EEFF]/50'
+                      : 'bg-[#244156]/50 text-slate-400 border-transparent'
+                  }`}
+                  title={language === 'es' ? 'Líneas vectoriales de anclaje CAD' : 'CAD guide lines'}
+                >
+                  CAD
+                </button>
+
+                {/* Layer mode switch for Apartment / Phone */}
+                {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
+                  <button
+                    onClick={() => {
+                      if (activeModelId === 'FUSION_CORE') {
+                        handleToggleApartmentDecomposed(!isDecomposedStructure);
+                      } else {
+                        handleTogglePhoneDecomposed(!isDecomposedStructure);
+                      }
+                    }}
+                    className={`min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all cursor-pointer ${
+                      isDecomposedStructure
+                        ? 'bg-gradient-to-r from-[#F57E00] to-[#e66c00] text-black font-bold border-[#F57E00]'
+                        : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+                    }`}
+                    title={
+                      language === 'es'
+                        ? 'Alternar entre GLB original y despiece multicapa'
+                        : 'Toggle multi-layer decomposed structure'
+                    }
+                  >
+                    <Boxes className="w-3 h-3" />
+                    <span>
+                      {isDecomposedStructure
+                        ? language === 'es'
+                          ? 'MODO CAPAS'
+                          : 'LAYERS MODE'
+                        : language === 'es'
+                          ? 'GLB ORIGINAL'
+                          : 'ORIGINAL GLB'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right Action Buttons */}
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[44px] flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-[#244156] to-[#1b3447] hover:from-[#1b3447] hover:to-[#2e5675] text-[#99EEFF] border border-[#99EEFF]/50 rounded cursor-pointer transition-all font-mono-telemetry font-bold"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#F57E00]" />
+              <span>{language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* < 640px Telemetry Slide-Up Bottom Sheet */}
+      {!isStageMode && isMobileTelemetryOpen && (
+        <>
+          <div
+            onClick={() => setIsMobileTelemetryOpen(false)}
+            className="sm:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]"
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={language === 'es' ? 'Telemetría Técnica' : 'Technical Telemetry'}
+            className="sm:hidden fixed inset-x-0 bottom-0 z-50 max-h-[82dvh] flex flex-col bg-[#0e1b24]/98 border-t-2 border-[#99EEFF]/50 rounded-t-2xl shadow-[0_-12px_40px_rgba(0,0,0,0.85)] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+          >
+            <div className="w-10 h-1 bg-[#99EEFF]/35 rounded-full mx-auto mt-2.5 shrink-0" />
+            <div className="px-4 py-2.5 border-b border-[#99EEFF]/20 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cpu className="w-4 h-4 text-[#F57E00] shrink-0" />
+                <span className="font-heading font-bold text-white text-xs truncate">
+                  {language === 'es' ? 'TELEMETRÍA TÉCNICA' : 'TECHNICAL TELEMETRY'}
+                </span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-mono-telemetry border whitespace-nowrap shrink-0 ${
+                    perfStats.fps >= 55
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : perfStats.fps >= 30
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        : 'bg-red-500/20 text-red-300 border-red-500/40'
+                  }`}
+                >
+                  {perfStats.fps} FPS · {perfStats.frameTimeMs.toFixed(1)} ms
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMobileTelemetryOpen(false)}
+                aria-label={language === 'es' ? 'Cerrar telemetría' : 'Close telemetry'}
+                className="min-h-[44px] min-w-[44px] rounded-lg bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/35 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto overscroll-contain p-4 space-y-3 text-xs">
+              {telemetryBodyContent}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* < 640px "Más / More" Tools Slide-Up Bottom Sheet */}
+      {!isStageMode && isMobileMoreOpen && (
+        <>
+          <div
+            onClick={() => setIsMobileMoreOpen(false)}
+            className="sm:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]"
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={language === 'es' ? 'Herramientas del Visor' : 'Viewer Tools'}
+            className="sm:hidden fixed inset-x-0 bottom-0 z-50 max-h-[82dvh] flex flex-col bg-[#0e1b24]/98 border-t-2 border-[#99EEFF]/50 rounded-t-2xl shadow-[0_-12px_40px_rgba(0,0,0,0.85)] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+          >
+            <div className="w-10 h-1 bg-[#99EEFF]/35 rounded-full mx-auto mt-2.5 shrink-0" />
+            <div className="px-4 py-2.5 border-b border-[#99EEFF]/20 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sliders className="w-4 h-4 text-[#F57E00] shrink-0" />
+                <span className="font-heading font-bold text-white text-xs truncate">
+                  {language === 'es' ? 'HERRAMIENTAS DEL VISOR' : 'VIEWER TOOLS'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMobileMoreOpen(false)}
+                aria-label={language === 'es' ? 'Cerrar herramientas' : 'Close tools'}
+                className="min-h-[44px] min-w-[44px] rounded-lg bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/35 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
+              {/* Exposure Slider */}
+              <div className="p-3 rounded-lg bg-[#162937]/90 border border-[#99EEFF]/25 space-y-2">
+                <div className="flex items-center justify-between font-mono-telemetry text-[11px]">
+                  <span className="flex items-center gap-1.5 text-slate-200 font-bold">
+                    <Sun className="w-4 h-4 text-[#F57E00]" />
+                    <span>{language === 'es' ? 'EXPOSICIÓN PBR (EXP)' : 'PBR EXPOSURE (EXP)'}</span>
+                  </span>
+                  <span className="text-[#99EEFF] font-bold">{exposure.toFixed(1)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.6"
+                  max="2.2"
+                  step="0.1"
+                  value={exposure}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    setExposure(val);
+                    if (sceneRefs.current.renderer) {
+                      sceneRefs.current.renderer.toneMappingExposure = val;
                     }
                   }}
-                  className={`px-2 py-0.5 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all ${
-                    isDecomposedStructure
-                      ? 'bg-gradient-to-r from-[#F57E00] to-[#e66c00] text-black font-bold border-[#F57E00]'
-                      : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-                  }`}
-                  title={language === 'es' ? 'Alternar entre GLB original y despiece multicapa' : 'Toggle multi-layer decomposed structure'}
-                >
-                  <Boxes className="w-3 h-3" />
-                  <span>
-                    {isDecomposedStructure
-                      ? (language === 'es' ? 'MODO CAPAS' : 'LAYERS MODE')
-                      : (language === 'es' ? 'GLB ORIGINAL' : 'ORIGINAL GLB')}
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+                  className="w-full h-8 touch-none accent-[#F57E00]"
+                />
+              </div>
 
-        {/* Right Action Buttons */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          {/* Upload Custom Model Button */}
-          <label className="flex items-center gap-2 px-3 py-1.5 bg-gradient-to-r from-[#244156] to-[#1b3447] hover:from-[#1b3447] hover:to-[#2e5675] text-[#99EEFF] border border-[#99EEFF]/50 rounded cursor-pointer transition-all font-mono-telemetry font-bold">
-            <Upload className="w-3.5 h-3.5 text-[#F57E00]" />
-            <span>{language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}</span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".glb,.gltf,.obj,.stl"
-              onChange={onFileInputChange}
-              className="hidden"
-            />
-          </label>
-        </div>
-      </div>
+              {/* Exploded View Controls */}
+              <div className="p-3 rounded-lg bg-[#162937]/90 border border-[#99EEFF]/25 space-y-3">
+                <button
+                  type="button"
+                  onClick={handleToggleExplodedView}
+                  disabled={activeExplodedCount < 2}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded flex items-center justify-between font-mono-telemetry font-bold border transition-all ${
+                    activeExplodedCount < 2
+                      ? 'bg-[#244156]/40 text-slate-500 border-slate-600/40 cursor-not-allowed'
+                      : isExplodedView
+                        ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                        : 'bg-[#244156] text-slate-100 border-[#99EEFF]/35 cursor-pointer'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Split className="w-4 h-4" />
+                    <span>{language === 'es' ? 'VISTA EXPLOSIONADA' : 'EXPLODED VIEW'}</span>
+                  </span>
+                  <span>{activeExplodedCount > 0 ? `[${activeExplodedCount}]` : '[1]'}</span>
+                </button>
+
+                {activeExplodedCount < 2 && (
+                  <p className="text-[11px] font-mono-telemetry text-slate-400">
+                    {language === 'es'
+                      ? 'Modelo de una sola malla; sin piezas separables.'
+                      : 'Single-mesh model; no separable parts.'}
+                  </p>
+                )}
+
+                {isExplodedView && (
+                  <div className="space-y-2.5 pt-2 border-t border-[#F57E00]/30">
+                    <div className="flex items-center justify-between font-mono-telemetry text-[11px]">
+                      <span className="text-[#F57E00] font-bold">
+                        {language === 'es' ? 'FACTOR DE DESPIECE' : 'EXPLOSION FACTOR'}
+                      </span>
+                      <span className="text-[#99EEFF] font-bold">
+                        {Math.round(explodeFactor * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.01"
+                      value={explodeFactor}
+                      onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
+                      className="w-full h-8 touch-none accent-[#F57E00]"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleToggleAutoExplode}
+                        className={`min-h-[44px] flex-1 px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold border flex items-center justify-center gap-1.5 cursor-pointer ${
+                          autoExplode
+                            ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                            : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
+                        }`}
+                      >
+                        {autoExplode ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                        <span>AUTO</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowGuideLines(!showGuideLines)}
+                        className={`min-h-[44px] flex-1 px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold border cursor-pointer ${
+                          showGuideLines
+                            ? 'bg-[#244156] text-[#99EEFF] border-[#99EEFF]/50'
+                            : 'bg-[#244156]/50 text-slate-400 border-slate-600/40'
+                        }`}
+                      >
+                        CAD
+                      </button>
+                      {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeModelId === 'FUSION_CORE') {
+                              handleToggleApartmentDecomposed(!isDecomposedStructure);
+                            } else {
+                              handleTogglePhoneDecomposed(!isDecomposedStructure);
+                            }
+                          }}
+                          className={`min-h-[44px] w-full px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold border flex items-center justify-center gap-1.5 cursor-pointer ${
+                            isDecomposedStructure
+                              ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                              : 'bg-[#244156] text-slate-200 border-[#99EEFF]/35'
+                          }`}
+                        >
+                          <Boxes className="w-3.5 h-3.5" />
+                          <span>
+                            {isDecomposedStructure
+                              ? language === 'es'
+                                ? 'MODO CAPAS'
+                                : 'LAYERS MODE'
+                              : language === 'es'
+                                ? 'GLB ORIGINAL'
+                                : 'ORIGINAL GLB'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Measurement actions */}
+              {(isMeasureMode || visibleMeasurements.length > 0 || pendingMeasurePoint) && (
+                <div className="p-3 rounded-lg bg-[#162937]/90 border border-[#F57E00]/35 space-y-2">
+                  {pendingMeasurePoint && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClickSound();
+                        pendingPointRef.current = null;
+                        setPendingMeasurePoint(null);
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 rounded bg-amber-950/80 text-amber-200 border border-[#F57E00]/60 flex items-center justify-center gap-2 font-mono-telemetry font-bold cursor-pointer"
+                    >
+                      <X className="w-4 h-4 text-[#F57E00]" />
+                      <span>{language === 'es' ? 'CANCELAR P1' : 'CANCEL P1'}</span>
+                    </button>
+                  )}
+                  {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClickSound();
+                        pendingPointRef.current = null;
+                        setPendingMeasurePoint(null);
+                        clearMeasurements(activeModelKey);
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 rounded bg-red-950/75 text-red-200 border border-red-400/50 flex items-center justify-center gap-2 font-mono-telemetry font-bold cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 text-red-400" />
+                      <span>
+                        {t.inspectionBay.measureClear}
+                        {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Upload Custom 3D File */}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  fileInputRef.current?.click();
+                }}
+                className="w-full min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-[#244156] to-[#1b3447] text-[#99EEFF] border border-[#99EEFF]/50 rounded font-mono-telemetry font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Upload className="w-4 h-4 text-[#F57E00]" />
+                <span>{language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
       {isBriefModalOpen && (
-        <ClientBriefModal
-          isOpen={isBriefModalOpen}
-          selectedBriefId={selectedBriefId}
-          onSelectBrief={setSelectedBriefId}
-          onClose={() => setIsBriefModalOpen(false)}
-          catalogModels={briefCatalogChoices}
-          activeModelId={activeModelId}
-          uploadedModelName={uploadedModelName}
-          isLoadingModel={isLoadingModel}
-          liveMetrics={{
-            fileSizeBytes: stats.fileSizeBytes,
-            triangles: stats.triangles,
-            drawCalls: stats.drawCalls,
-            maxTextureResolution: stats.maxTextureResolution,
-            gltfErrors: gltfErrorsMetric
-          }}
-          gltfValidationStatus={validationState.status}
-          canRunGltfValidate={Boolean(latestAssetBufferRef.current?.buffer)}
-          onSelectCatalogModel={handleModelSelect}
-          onTriggerGltfValidate={handleManualValidate}
-          onOpenInAuditReport={handleOpenBriefInReport}
-          shareUrl={buildShareUrl(selectedBriefId)}
-        />
+        <Suspense fallback={null}>
+          <ClientBriefModal
+            isOpen={isBriefModalOpen}
+            selectedBriefId={selectedBriefId}
+            onSelectBrief={setSelectedBriefId}
+            onClose={() => setIsBriefModalOpen(false)}
+            catalogModels={briefCatalogChoices}
+            activeModelId={activeModelId}
+            uploadedModelName={uploadedModelName}
+            isLoadingModel={isLoadingModel}
+            liveMetrics={{
+              fileSizeBytes: stats.fileSizeBytes,
+              triangles: stats.triangles,
+              drawCalls: stats.drawCalls,
+              maxTextureResolution: stats.maxTextureResolution,
+              gltfErrors: gltfErrorsMetric
+            }}
+            gltfValidationStatus={validationState.status}
+            canRunGltfValidate={Boolean(latestAssetBufferRef.current?.buffer)}
+            onSelectCatalogModel={handleModelSelect}
+            onTriggerGltfValidate={handleManualValidate}
+            onOpenInAuditReport={handleOpenBriefInReport}
+            shareUrl={buildShareUrl(selectedBriefId)}
+          />
+        </Suspense>
       )}
       {activeReport && (
-        <AuditReportModal report={activeReport} onClose={() => setActiveReport(null)} />
+        <Suspense fallback={null}>
+          <AuditReportModal report={activeReport} onClose={() => setActiveReport(null)} />
+        </Suspense>
       )}
     </div>
   );
 };
+
+export default IguanaInspectionBay;
 
