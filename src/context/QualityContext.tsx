@@ -34,9 +34,14 @@ interface QualityContextType {
   tier: QualityTier;
   profile: QualityProfileConfig;
   isCoarsePointer: boolean;
+  sessionContextLossCount: number;
+  isAutoUpscaleLocked: boolean;
+  lowDowngradeNoticeVisible: boolean;
   selectManualTier: (tier: QualityTier) => void;
   enableAutoMode: () => void;
   reportFpsSample: (avgFps: number, nowMs?: number) => void;
+  reportWebglContextLoss: () => void;
+  dismissLowDowngradeNotice: () => void;
 }
 
 const QualityContext = createContext<QualityContextType | undefined>(undefined);
@@ -47,9 +52,14 @@ export const QualityProvider: React.FC<{ children: ReactNode }> = ({ children })
   const [tier, setTier] = useState<QualityTier>(() =>
     getDefaultQualityTier(detectCoarsePointer())
   );
+  const [sessionContextLossCount, setSessionContextLossCount] = useState<number>(0);
+  const [isAutoUpscaleLocked, setIsAutoUpscaleLocked] = useState<boolean>(false);
+  const [lowDowngradeNoticeVisible, setLowDowngradeNoticeVisible] = useState<boolean>(false);
 
   const modeRef = useRef<QualitySelectionMode>(mode);
   const tierRef = useRef<QualityTier>(tier);
+  const lossCountRef = useRef<number>(0);
+  const autoUpscaleLockedRef = useRef<boolean>(false);
   const hysteresisRef = useRef<AdaptiveHysteresisState>(
     createInitialHysteresisState(typeof performance !== 'undefined' ? performance.now() : 0)
   );
@@ -63,7 +73,7 @@ export const QualityProvider: React.FC<{ children: ReactNode }> = ({ children })
     const syncPointer = () => {
       const coarse = mq.matches;
       setIsCoarsePointer(coarse);
-      if (modeRef.current === 'auto') {
+      if (modeRef.current === 'auto' && !autoUpscaleLockedRef.current) {
         setTier(getDefaultQualityTier(coarse));
         hysteresisRef.current = createInitialHysteresisState(performance.now());
       }
@@ -81,6 +91,9 @@ export const QualityProvider: React.FC<{ children: ReactNode }> = ({ children })
     modeRef.current = 'manual';
     setTier(nextTier);
     tierRef.current = nextTier;
+    if (nextTier !== 'LOW') {
+      setLowDowngradeNoticeVisible(false);
+    }
     hysteresisRef.current = createInitialHysteresisState(
       typeof performance !== 'undefined' ? performance.now() : 0
     );
@@ -89,6 +102,13 @@ export const QualityProvider: React.FC<{ children: ReactNode }> = ({ children })
   const enableAutoMode = useCallback(() => {
     const coarse = detectCoarsePointer();
     setIsCoarsePointer(coarse);
+    if (autoUpscaleLockedRef.current) {
+      setMode('manual');
+      modeRef.current = 'manual';
+      setTier('LOW');
+      tierRef.current = 'LOW';
+      return;
+    }
     setMode('auto');
     modeRef.current = 'auto';
     const defaultTier = getDefaultQualityTier(coarse);
@@ -100,7 +120,7 @@ export const QualityProvider: React.FC<{ children: ReactNode }> = ({ children })
   }, []);
 
   const reportFpsSample = useCallback((avgFps: number, nowMs?: number) => {
-    if (modeRef.current !== 'auto') return;
+    if (modeRef.current !== 'auto' || autoUpscaleLockedRef.current) return;
     const timestamp =
       typeof nowMs === 'number'
         ? nowMs
@@ -120,17 +140,61 @@ export const QualityProvider: React.FC<{ children: ReactNode }> = ({ children })
     }
   }, []);
 
+  const reportWebglContextLoss = useCallback(() => {
+    const nextCount = lossCountRef.current + 1;
+    lossCountRef.current = nextCount;
+    setSessionContextLossCount(nextCount);
+
+    if (nextCount > 2) {
+      const alreadyLockedAndLow =
+        autoUpscaleLockedRef.current && tierRef.current === 'LOW';
+      autoUpscaleLockedRef.current = true;
+      setIsAutoUpscaleLocked(true);
+      setMode('manual');
+      modeRef.current = 'manual';
+      setTier('LOW');
+      tierRef.current = 'LOW';
+      if (!alreadyLockedAndLow) {
+        setLowDowngradeNoticeVisible(true);
+      }
+      hysteresisRef.current = createInitialHysteresisState(
+        typeof performance !== 'undefined' ? performance.now() : 0
+      );
+    }
+  }, []);
+
+  const dismissLowDowngradeNotice = useCallback(() => {
+    setLowDowngradeNoticeVisible(false);
+  }, []);
+
   const value = useMemo<QualityContextType>(
     () => ({
       mode,
       tier,
       profile: QUALITY_PROFILES[tier],
       isCoarsePointer,
+      sessionContextLossCount,
+      isAutoUpscaleLocked,
+      lowDowngradeNoticeVisible,
       selectManualTier,
       enableAutoMode,
-      reportFpsSample
+      reportFpsSample,
+      reportWebglContextLoss,
+      dismissLowDowngradeNotice
     }),
-    [mode, tier, isCoarsePointer, selectManualTier, enableAutoMode, reportFpsSample]
+    [
+      mode,
+      tier,
+      isCoarsePointer,
+      sessionContextLossCount,
+      isAutoUpscaleLocked,
+      lowDowngradeNoticeVisible,
+      selectManualTier,
+      enableAutoMode,
+      reportFpsSample,
+      reportWebglContextLoss,
+      dismissLowDowngradeNotice
+    ]
   );
 
   return <QualityContext.Provider value={value}>{children}</QualityContext.Provider>;

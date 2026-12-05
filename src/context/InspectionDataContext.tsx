@@ -80,11 +80,11 @@ export const InspectionDataProvider: React.FC<{ children: ReactNode }> = ({ chil
     if (isBriefModalOpen) {
       if (url.searchParams.get('brief') !== selectedBriefId) {
         url.searchParams.set('brief', selectedBriefId);
-        window.history.replaceState(null, '', url.toString());
+        window.history.replaceState(window.history.state, '', url.toString());
       }
     } else if (url.searchParams.has('brief')) {
       url.searchParams.delete('brief');
-      window.history.replaceState(null, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   }, [isBriefModalOpen, selectedBriefId]);
 

@@ -59,6 +59,13 @@ export interface Translations {
     qualityLow: string;
     qualityManualActive: string;
     qualityAutoActive: string;
+    installBtn: string;
+    installTooltip: string;
+    installIosBtn: string;
+    installIosTitle: string;
+    installIosStep1: string;
+    installIosStep2: string;
+    installIosClose: string;
   };
   // Inspection Bay (3D WebGL Viewer)
   inspectionBay: {
@@ -187,6 +194,31 @@ export interface Translations {
     heavyConfirmQuestion: string;
     heavyLoadBtn: string;
     heavyCancelBtn: string;
+    expandBtn: string;
+    collapseBtn: string;
+    expandTooltip: string;
+    collapseTooltip: string;
+    theaterBtn: string;
+    theaterExitBtn: string;
+    theaterEnterTooltip: string;
+    theaterExitTooltip: string;
+    prevModelTooltip: string;
+    nextModelTooltip: string;
+    modelSwitcherLabel: string;
+    telemetryToggleShow: string;
+    telemetryToggleHide: string;
+    telemetryDrawerTitle: string;
+    closeTelemetryTooltip: string;
+    expandedMoreBtn: string;
+    expandedExitBtn: string;
+    doubleTapHint: string;
+    rotateHintText: string;
+    rotateHintDismiss: string;
+    contextRecovering: string;
+    contextRestartBtn: string;
+    contextLowDowngradeTitle: string;
+    contextLowDowngradeDesc: string;
+    dismissNoticeLabel: string;
     modelDescriptions: {
       terminal: {
         title: string;
@@ -378,7 +410,7 @@ export const translationsMap: Record<Language, Translations> = {
       manifestoSubtitle: 'Portafolio interactivo 3D de alta fidelidad en tiempo real',
       accessBtn: '[ ACCEDER AL SISTEMA / ENTRANDO A UN MUNDO NUEVO ]',
       zeroFriction: 'Zero-Friction WebGL',
-      stageHotkey: 'Presiona [F] para Modo Escenario',
+      stageHotkey: 'Presiona [F] para Modo Teatro',
       audioOn: 'AUDIO: ON',
       audioOff: 'AUDIO: OFF',
       artistBadge: 'LUIS CASANOVA · 3D ARTIST',
@@ -394,8 +426,8 @@ export const translationsMap: Record<Language, Translations> = {
       introGateTooltip: 'Volver a la Terminal de Acceso',
       audioTooltipOn: 'Silenciar Audio [M]',
       audioTooltipOff: 'Reanudar Audio [M]',
-      stageTooltipExit: 'Salir de Modo Escenario [F]',
-      stageTooltipEnter: 'Modo Escenario Completo [F]',
+      stageTooltipExit: 'Salir de Modo Teatro [F]',
+      stageTooltipEnter: 'Modo Teatro ancho completo [F]',
       langToggleTooltip: 'Alternar idioma (ES / EN)',
       briefBtn: 'BRIEF',
       briefTooltip: 'Abrir Modo Brief del Cliente (Escenarios Ficticios)',
@@ -406,7 +438,14 @@ export const translationsMap: Record<Language, Translations> = {
       qualityMedium: 'Medio',
       qualityLow: 'Bajo',
       qualityManualActive: 'Manual (automático desactivado)',
-      qualityAutoActive: 'Automático con histéresis'
+      qualityAutoActive: 'Automático con histéresis',
+      installBtn: 'INSTALAR APP',
+      installTooltip: 'Instalar IguanaNet en pantalla de inicio (sin barra del navegador)',
+      installIosBtn: 'AÑADIR A INICIO (iOS)',
+      installIosTitle: 'Instalar en iPhone / iPad',
+      installIosStep1: 'Toca el botón Compartir en la barra de Safari.',
+      installIosStep2: 'Desliza y selecciona «Añadir a pantalla de inicio».',
+      installIosClose: 'Entendido'
     },
     inspectionBay: {
       badge: '// VISOR 3D WEBGL DE ALTA FIDELIDAD',
@@ -534,6 +573,31 @@ export const translationsMap: Record<Language, Translations> = {
       heavyConfirmQuestion: 'Recomendado en Wi-Fi o dispositivo con buena memoria gráfica.',
       heavyLoadBtn: 'Cargar modelo',
       heavyCancelBtn: 'Cancelar',
+      expandBtn: 'EXPANDIR',
+      collapseBtn: 'CONTRAER',
+      expandTooltip: 'Expandir visor a pantalla completa [E]',
+      collapseTooltip: 'Salir del modo expandido [E / Esc]',
+      theaterBtn: 'TEATRO',
+      theaterExitBtn: 'NORMAL',
+      theaterEnterTooltip: 'Modo Teatro ancho completo [F]',
+      theaterExitTooltip: 'Volver a ancho contenido [F]',
+      prevModelTooltip: 'Modelo anterior',
+      nextModelTooltip: 'Modelo siguiente',
+      modelSwitcherLabel: 'Selector de modelos',
+      telemetryToggleShow: 'Ver telemetría y auditoría',
+      telemetryToggleHide: 'Ocultar telemetría y auditoría',
+      telemetryDrawerTitle: 'TELEMETRÍA TÉCNICA',
+      closeTelemetryTooltip: 'Cerrar panel de telemetría [Esc]',
+      expandedMoreBtn: 'MÁS',
+      expandedExitBtn: 'SALIR',
+      doubleTapHint: 'Doble toque o doble clic para alternar expandido',
+      rotateHintText: 'Gira tu teléfono para ver más',
+      rotateHintDismiss: 'Cerrar sugerencia de giro',
+      contextRecovering: 'Recuperando visor…',
+      contextRestartBtn: 'Reiniciar visor',
+      contextLowDowngradeTitle: 'Perfil BAJO activado automáticamente',
+      contextLowDowngradeDesc: 'Escalado automático bloqueado tras >2 pérdidas de contexto WebGL.',
+      dismissNoticeLabel: 'Cerrar aviso',
       modelDescriptions: {
         terminal: {
           title: 'Teléfono Inteligente',
@@ -718,7 +782,7 @@ export const translationsMap: Record<Language, Translations> = {
       manifestoSubtitle: 'Real-time high-fidelity 3D interactive portfolio',
       accessBtn: '[ ACCESS SYSTEM / ENTERING A NEW WORLD ]',
       zeroFriction: 'Zero-Friction WebGL',
-      stageHotkey: 'Press [F] for Stage Mode',
+      stageHotkey: 'Press [F] for Theater Mode',
       audioOn: 'AUDIO: ON',
       audioOff: 'AUDIO: OFF',
       artistBadge: 'LUIS CASANOVA · 3D ARTIST',
@@ -734,8 +798,8 @@ export const translationsMap: Record<Language, Translations> = {
       introGateTooltip: 'Return to Access Terminal',
       audioTooltipOn: 'Mute Audio [M]',
       audioTooltipOff: 'Unmute Audio [M]',
-      stageTooltipExit: 'Exit Stage Mode [F]',
-      stageTooltipEnter: 'Fullscreen Stage Mode [F]',
+      stageTooltipExit: 'Exit Theater Mode [F]',
+      stageTooltipEnter: 'Full-Width Theater Mode [F]',
       langToggleTooltip: 'Toggle language (ES / EN)',
       briefBtn: 'BRIEF',
       briefTooltip: 'Open Client Brief Mode (Fictional Scenarios)',
@@ -746,7 +810,14 @@ export const translationsMap: Record<Language, Translations> = {
       qualityMedium: 'Medium',
       qualityLow: 'Low',
       qualityManualActive: 'Manual (auto disabled)',
-      qualityAutoActive: 'Automatic with hysteresis'
+      qualityAutoActive: 'Automatic with hysteresis',
+      installBtn: 'INSTALL APP',
+      installTooltip: 'Install IguanaNet to Home Screen (standalone, no browser bar)',
+      installIosBtn: 'ADD TO HOME (iOS)',
+      installIosTitle: 'Install on iPhone / iPad',
+      installIosStep1: 'Tap the Share button in Safari toolbar.',
+      installIosStep2: 'Scroll down and tap "Add to Home Screen".',
+      installIosClose: 'Got it'
     },
     inspectionBay: {
       badge: '// HIGH-FIDELITY WEBGL 3D VIEWER',
@@ -874,6 +945,31 @@ export const translationsMap: Record<Language, Translations> = {
       heavyConfirmQuestion: 'Recommended on Wi-Fi or capable mobile GPU.',
       heavyLoadBtn: 'Load model',
       heavyCancelBtn: 'Cancel',
+      expandBtn: 'EXPAND',
+      collapseBtn: 'COLLAPSE',
+      expandTooltip: 'Expand viewer to fullscreen [E]',
+      collapseTooltip: 'Exit expanded viewer [E / Esc]',
+      theaterBtn: 'THEATER',
+      theaterExitBtn: 'DEFAULT',
+      theaterEnterTooltip: 'Full-width Theater mode [F]',
+      theaterExitTooltip: 'Return to contained width [F]',
+      prevModelTooltip: 'Previous model',
+      nextModelTooltip: 'Next model',
+      modelSwitcherLabel: 'Model switcher',
+      telemetryToggleShow: 'Show telemetry & audit',
+      telemetryToggleHide: 'Hide telemetry & audit',
+      telemetryDrawerTitle: 'TECHNICAL TELEMETRY',
+      closeTelemetryTooltip: 'Close telemetry panel [Esc]',
+      expandedMoreBtn: 'MORE',
+      expandedExitBtn: 'EXIT',
+      doubleTapHint: 'Double tap or double click to toggle expanded',
+      rotateHintText: 'Rotate your phone for a wider view',
+      rotateHintDismiss: 'Dismiss rotation hint',
+      contextRecovering: 'Recovering viewer…',
+      contextRestartBtn: 'Restart viewer',
+      contextLowDowngradeTitle: 'LOW profile enabled automatically',
+      contextLowDowngradeDesc: 'Auto upscaling locked for this session after >2 WebGL context losses.',
+      dismissNoticeLabel: 'Dismiss notice',
       modelDescriptions: {
         terminal: {
           title: 'Smartphone',
@@ -1074,7 +1170,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
     const url = new URL(window.location.href);
     if (url.searchParams.get('lang') !== language) {
       url.searchParams.set('lang', language);
-      window.history.replaceState(null, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   }, [language]);
 
@@ -1084,7 +1180,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
       localStorage.setItem(STORAGE_KEY, lang);
       const url = new URL(window.location.href);
       url.searchParams.set('lang', lang);
-      window.history.replaceState(null, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   };
 

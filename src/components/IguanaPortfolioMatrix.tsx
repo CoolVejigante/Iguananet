@@ -168,11 +168,21 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
 };
 
 interface IguanaPortfolioMatrixProps {
-  isStageMode?: boolean;
+  isTheaterMode?: boolean;
+  onToggleTheaterMode?: () => void;
+  isViewerExpanded?: boolean;
+  onViewerExpandedChange?: (expanded: boolean) => void;
+  isMuted?: boolean;
+  onToggleMute?: () => void;
 }
 
 export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
-  isStageMode = false
+  isTheaterMode = false,
+  onToggleTheaterMode,
+  isViewerExpanded = false,
+  onViewerExpandedChange,
+  isMuted = false,
+  onToggleMute
 }) => {
   const { t, language } = useLanguage();
   const [selectedInspectModel, setSelectedInspectModel] = useState<BuiltinModelId>(() => {
@@ -191,7 +201,7 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
     const url = new URL(window.location.href);
     if (url.searchParams.get('model') !== selectedInspectModel) {
       url.searchParams.set('model', selectedInspectModel);
-      window.history.replaceState(null, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   }, [selectedInspectModel]);
 
@@ -453,20 +463,23 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
     setInspectRequestSeq((prev) => prev + 1);
     const bayEl = document.getElementById('inspection-bay');
     if (bayEl) {
-      bayEl.scrollIntoView({ behavior: 'smooth' });
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      bayEl.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
     }
   };
 
   return (
     <div
-      className={`relative z-10 w-full min-h-dvh-fallback text-slate-100 flex flex-col overflow-x-hidden ${
-        isStageMode
-          ? 'pb-0'
-          : 'pb-[max(6rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]'
-      }`}
+      className={`relative ${isViewerExpanded ? 'z-50' : 'z-10'} w-full min-h-dvh-fallback text-slate-100 flex flex-col overflow-x-hidden pb-[max(6rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]`}
     >
-      {/* SECTION 1: Inspection Bay (Interactive 3D WebGL Canvas, loaded via import()) */}
-      <section className={`w-full ${isStageMode ? 'pt-0 pb-0' : 'pt-16 sm:pt-20 pb-4'}`}>
+      {/* SECTION 1: Inspection Bay (NORMAL: max-w-6xl contained; TEATRO: full-width on desktop; EXPANDIDO: fixed/native fullscreen) */}
+      <section
+        className={`viewer-motion w-full pt-16 sm:pt-20 pb-4 ${
+          isTheaterMode ? 'px-3 sm:px-6 lg:px-0' : 'max-w-6xl mx-auto px-3 sm:px-6'
+        }`}
+      >
         <Suspense
           fallback={
             <div className="w-full min-h-[60dvh] bg-[#162937]/90 border-y border-[#99EEFF]/30 flex flex-col items-center justify-center gap-2 p-6 font-mono-telemetry text-xs text-[#99EEFF]">
@@ -482,7 +495,11 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
             initialModel={selectedInspectModel}
             inspectRequestSeq={inspectRequestSeq}
             onModelChange={setSelectedInspectModel}
-            isStageMode={isStageMode}
+            onExpandedChange={onViewerExpandedChange}
+            isMuted={isMuted}
+            onToggleMute={onToggleMute}
+            isTheaterMode={isTheaterMode}
+            onToggleTheaterMode={onToggleTheaterMode}
           />
         </Suspense>
       </section>

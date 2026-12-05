@@ -8,17 +8,22 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { IS_DEBUG_MODE, pushVoidDebugSnapshot } from '../debug/debugTelemetry';
+import { disposeObject3D } from '../utils/threeDispose';
 
 export interface IguanaVoidCanvasProps {
   maxPixelRatio?: number;
   particleCount?: number;
+  paused?: boolean;
+  onContextLost?: () => void;
 }
 
 const MAX_VOID_PARTICLES = 240;
 
 export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
   maxPixelRatio = 1.5,
-  particleCount = MAX_VOID_PARTICLES
+  particleCount = MAX_VOID_PARTICLES,
+  paused = false,
+  onContextLost
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const dynamicRefs = useRef<{
@@ -26,17 +31,25 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
     particleGeo: THREE.BufferGeometry | null;
     maxPixelRatio: number;
     particleCount: number;
+    paused: boolean;
+    onContextLost?: () => void;
     emitVoidDebug: (() => void) | null;
+    syncLoopState: (() => void) | null;
   }>({
     renderer: null,
     particleGeo: null,
     maxPixelRatio,
     particleCount,
-    emitVoidDebug: null
+    paused,
+    onContextLost,
+    emitVoidDebug: null,
+    syncLoopState: null
   });
 
   dynamicRefs.current.maxPixelRatio = maxPixelRatio;
   dynamicRefs.current.particleCount = Math.max(0, Math.min(MAX_VOID_PARTICLES, particleCount));
+  dynamicRefs.current.paused = paused;
+  dynamicRefs.current.onContextLost = onContextLost;
 
   useEffect(() => {
     const renderer = dynamicRefs.current.renderer;
@@ -48,7 +61,7 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
         const w = container.clientWidth || window.innerWidth;
         const h = container.clientHeight || window.innerHeight;
         if (w > 0 && h > 0) {
-          renderer.setSize(w, h);
+          renderer.setSize(w, h, false);
         }
         dynamicRefs.current.emitVoidDebug?.();
       }
@@ -58,6 +71,10 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
       geo.setDrawRange(0, Math.max(0, Math.min(MAX_VOID_PARTICLES, particleCount)));
     }
   }, [maxPixelRatio, particleCount]);
+
+  useEffect(() => {
+    dynamicRefs.current.syncLoopState?.();
+  }, [paused]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -79,6 +96,10 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
     let voidLostCount = 0;
     let voidRestoredCount = 0;
     let isVoidLost = false;
+    let isIntersecting = true;
+    let isDisposed = false;
+    let animId = 0;
+    const clock = new THREE.Clock();
 
     const emitVoidDebug = () => {
       if (!IS_DEBUG_MODE || !renderer) return;
@@ -97,20 +118,73 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
       });
     };
 
-    const handleVoidContextLost = (e: Event) => {
-      e.preventDefault();
-      console.warn('IguanaVoidCanvas: WebGL context lost.');
-      if (IS_DEBUG_MODE) {
-        voidLostCount += 1;
-        isVoidLost = true;
-        emitVoidDebug();
+    const canAnimate = () =>
+      !isDisposed &&
+      !isVoidLost &&
+      isIntersecting &&
+      !dynamicRefs.current.paused &&
+      !(typeof document !== 'undefined' && document.hidden);
+
+    const animate = () => {
+      if (!canAnimate() || !renderer) {
+        animId = 0;
+        return;
+      }
+
+      // Clamp delta so resuming after pause never causes a sudden camera or rotation jump
+      const delta = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      // Gentle orbital drifts
+      particles.rotation.y = elapsed * 0.04;
+      particles.rotation.x = Math.sin(elapsed * 0.03) * 0.1;
+      gridHelper.rotation.y = elapsed * 0.015;
+
+      // Camera parallax damping
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetX * 3, 2.5, delta);
+      camera.position.y = THREE.MathUtils.damp(
+        camera.position.y,
+        4 - targetY * 2 - scrollY * 0.003,
+        2.5,
+        delta
+      );
+      camera.lookAt(0, -scrollY * 0.002, 0);
+
+      renderer.render(scene, camera);
+      animId = 0;
+      if (canAnimate()) {
+        animId = requestAnimationFrame(animate);
       }
     };
 
-    const handleVoidContextRestored = () => {
-      voidRestoredCount += 1;
-      isVoidLost = false;
+    const syncLoopState = () => {
+      if (!canAnimate()) {
+        if (animId !== 0) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+      } else if (animId === 0) {
+        clock.getDelta();
+        animId = requestAnimationFrame(animate);
+      }
+    };
+    dynamicRefs.current.syncLoopState = syncLoopState;
+
+    const handleVoidContextLost = (e: Event) => {
+      e.preventDefault();
+      isVoidLost = true;
+      voidLostCount += 1;
+      console.warn('IguanaVoidCanvas: WebGL context lost.');
+      syncLoopState();
+      dynamicRefs.current.onContextLost?.();
       emitVoidDebug();
+    };
+
+    const handleVoidContextRestored = () => {
+      isVoidLost = false;
+      voidRestoredCount += 1;
+      emitVoidDebug();
+      syncLoopState();
     };
 
     try {
@@ -119,7 +193,10 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
         antialias: false,
         alpha: false
       });
-      renderer.setSize(width, height);
+      renderer.setSize(width, height, false);
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+      renderer.domElement.style.display = 'block';
       renderer.setPixelRatio(
         Math.min(window.devicePixelRatio || 1, dynamicRefs.current.maxPixelRatio)
       );
@@ -127,10 +204,8 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.0;
 
-      renderer.domElement.addEventListener('webglcontextlost', handleVoidContextLost);
-      if (IS_DEBUG_MODE) {
-        renderer.domElement.addEventListener('webglcontextrestored', handleVoidContextRestored);
-      }
+      renderer.domElement.addEventListener('webglcontextlost', handleVoidContextLost, false);
+      renderer.domElement.addEventListener('webglcontextrestored', handleVoidContextRestored, false);
 
       container.appendChild(renderer.domElement);
       dynamicRefs.current.renderer = renderer;
@@ -232,85 +307,108 @@ export const IguanaVoidCanvas: React.FC<IguanaVoidCanvasProps> = ({
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
 
-    // 6. Animation loop with exponential damping (Zero GC) + pause when tab hidden
-    let animId = 0;
-    let isDisposed = false;
-    const clock = new THREE.Clock();
-
-    const animate = () => {
-      if (isDisposed || (typeof document !== 'undefined' && document.hidden)) {
-        animId = 0;
-        return;
-      }
-
-      const delta = clock.getDelta();
-      const elapsed = clock.getElapsedTime();
-
-      // Gentle orbital drifts
-      particles.rotation.y = elapsed * 0.04;
-      particles.rotation.x = Math.sin(elapsed * 0.03) * 0.1;
-      gridHelper.rotation.y = elapsed * 0.015;
-
-      // Camera parallax damping
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetX * 3, 2.5, delta);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, 4 - targetY * 2 - scrollY * 0.003, 2.5, delta);
-      camera.lookAt(0, -scrollY * 0.002, 0);
-
-      renderer.render(scene, camera);
-      animId = requestAnimationFrame(animate);
-    };
-    animId = requestAnimationFrame(animate);
+    syncLoopState();
 
     const handleVisibilityChange = () => {
-      if (typeof document === 'undefined') return;
-      if (document.hidden) {
-        if (animId !== 0) {
-          cancelAnimationFrame(animId);
-          animId = 0;
-        }
-      } else if (!isDisposed && animId === 0) {
-        clock.getDelta();
-        animId = requestAnimationFrame(animate);
-      }
+      syncLoopState();
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // Resize handling
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const cr = entry.contentRect;
-        if (cr.width > 0 && cr.height > 0) {
-          camera.aspect = cr.width / cr.height;
-          camera.updateProjectionMatrix();
-          renderer.setSize(cr.width, cr.height);
-          emitVoidDebug();
-        }
+    const intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        isIntersecting = entry.isIntersecting;
+        syncLoopState();
+      },
+      { threshold: 0.01 }
+    );
+    intersectionObserver.observe(container);
+
+    // Resize handling: ResizeObserver + visualViewport backup with short debounce + rAF alignment
+    let resizeDebounceId = 0;
+    let resizeRafId = 0;
+    let lastObservedWidth = Math.round(container.clientWidth || width);
+    let lastObservedHeight = Math.round(container.clientHeight || height);
+    let lastObservedPr = renderer.getPixelRatio();
+
+    const applyResize = () => {
+      if (isDisposed || !renderer) return;
+      const rect = container.getBoundingClientRect();
+      const nextWidth = Math.round(container.clientWidth || rect.width || window.innerWidth);
+      const nextHeight = Math.round(container.clientHeight || rect.height || window.innerHeight);
+      if (nextWidth <= 0 || nextHeight <= 0) return;
+
+      const nextPr = Math.min(window.devicePixelRatio || 1, dynamicRefs.current.maxPixelRatio);
+      if (
+        nextWidth === lastObservedWidth &&
+        nextHeight === lastObservedHeight &&
+        nextPr === lastObservedPr
+      ) {
+        return;
       }
+
+      lastObservedWidth = nextWidth;
+      lastObservedHeight = nextHeight;
+      lastObservedPr = nextPr;
+
+      if (renderer.getPixelRatio() !== nextPr) {
+        renderer.setPixelRatio(nextPr);
+      }
+      camera.aspect = nextWidth / nextHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nextWidth, nextHeight, false);
+      if (canAnimate()) {
+        renderer.render(scene, camera);
+      }
+      emitVoidDebug();
+    };
+
+    const scheduleDebouncedResize = () => {
+      window.clearTimeout(resizeDebounceId);
+      resizeDebounceId = window.setTimeout(() => {
+        resizeDebounceId = 0;
+        cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          applyResize();
+        });
+      }, 80);
+    };
+
+    const resizeObserver = new ResizeObserver(() => {
+      scheduleDebouncedResize();
     });
     resizeObserver.observe(container);
+    window.visualViewport?.addEventListener('resize', scheduleDebouncedResize);
+    window.addEventListener('orientationchange', scheduleDebouncedResize);
 
     return () => {
       isDisposed = true;
+      window.clearTimeout(resizeDebounceId);
+      cancelAnimationFrame(resizeRafId);
       if (animId !== 0) cancelAnimationFrame(animId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      intersectionObserver.disconnect();
       resizeObserver.disconnect();
+      window.visualViewport?.removeEventListener('resize', scheduleDebouncedResize);
+      window.removeEventListener('orientationchange', scheduleDebouncedResize);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('scroll', handleScroll);
 
       dynamicRefs.current.renderer = null;
       dynamicRefs.current.particleGeo = null;
       dynamicRefs.current.emitVoidDebug = null;
+      dynamicRefs.current.syncLoopState = null;
 
-      particleGeo.dispose();
-      particleMat.dispose();
-      particleTexture.dispose();
+      gridHelper.dispose();
+      ceilingGrid.dispose();
+      disposeObject3D(scene);
+
       if (renderer) {
         renderer.domElement.removeEventListener('webglcontextlost', handleVoidContextLost);
-        if (IS_DEBUG_MODE) {
-          renderer.domElement.removeEventListener('webglcontextrestored', handleVoidContextRestored);
-        }
+        renderer.domElement.removeEventListener('webglcontextrestored', handleVoidContextRestored);
         try {
-          renderer.forceContextLoss();
           renderer.dispose();
         } catch (e) {
           console.warn('IguanaVoidCanvas dispose:', e);

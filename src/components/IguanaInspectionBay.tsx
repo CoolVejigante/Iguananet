@@ -47,6 +47,9 @@ import {
   FileCheck2,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
+  RectangleHorizontal,
   FileText,
   Briefcase,
   Lock,
@@ -56,6 +59,12 @@ import type { GltfIssueSeverity, GltfValidationReport } from 'gltf-validator';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
 import { useQuality } from '../context/QualityContext';
+import { ExpandableViewer } from './ExpandableViewer';
+import {
+  ExpandedHudChrome,
+  MoreToolsDrawer,
+  TelemetryDrawer
+} from './InspectionBayOverlays';
 import {
   useInspectionData,
   MeasurementRecord,
@@ -96,6 +105,11 @@ import {
   pushMainDebugSnapshot,
   registerResetMinFpsHandler
 } from '../debug/debugTelemetry';
+import {
+  disposeGroupChildren,
+  disposeMaterialTree,
+  disposeObject3D
+} from '../utils/threeDispose';
 
 const AuditReportModal = React.lazy(() =>
   import('./AuditReportModal').then((m) => ({ default: m.AuditReportModal }))
@@ -108,7 +122,11 @@ interface IguanaInspectionBayProps {
   initialModel?: BuiltinModelId;
   inspectRequestSeq?: number;
   onModelChange?: (modelId: BuiltinModelId) => void;
-  isStageMode?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  isMuted?: boolean;
+  onToggleMute?: () => void;
+  isTheaterMode?: boolean;
+  onToggleTheaterMode?: () => void;
 }
 
 export interface ExplodedComponent {
@@ -123,7 +141,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   initialModel = 'TERMINAL',
   inspectRequestSeq = 0,
   onModelChange,
-  isStageMode = false
+  onExpandedChange,
+  isMuted = false,
+  onToggleMute,
+  isTheaterMode = false,
+  onToggleTheaterMode
 }) => {
   const { t, language } = useLanguage();
   const {
@@ -131,7 +153,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     tier: qualityTier,
     profile: qualityProfile,
     isCoarsePointer,
-    reportFpsSample
+    lowDowngradeNoticeVisible,
+    selectManualTier,
+    enableAutoMode,
+    reportFpsSample,
+    reportWebglContextLoss,
+    dismissLowDowngradeNotice
   } = useQuality();
   const {
     measurements,
@@ -149,6 +176,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const prevInspectRequestSeqRef = useRef<number>(inspectRequestSeq);
   const loadSeqRef = useRef<number>(0);
   const validationSeqRef = useRef<number>(0);
+  const dracoLoaderRef = useRef<DRACOLoader | null>(null);
+  const contextRecoveryTimerRef = useRef<number | null>(null);
   const uploadedFileRef = useRef<File | null>(null);
   const latestAssetBufferRef = useRef<{
     buffer: ArrayBuffer | null;
@@ -191,6 +220,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<boolean>(false);
+  const [isContextRecovering, setIsContextRecovering] = useState<boolean>(false);
+  const [isContextSlowRecovery, setIsContextSlowRecovery] = useState<boolean>(false);
   const [isCanvasFocused, setIsCanvasFocused] = useState<boolean>(false);
   const [hasRequestedModel, setHasRequestedModel] = useState<boolean>(false);
   const [pendingHeavyConfirm, setPendingHeavyConfirm] = useState<{
@@ -199,9 +230,152 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     fileName: string;
     sizeBytes: number;
   } | null>(null);
-  const [isMobileTelemetryOpen, setIsMobileTelemetryOpen] = useState<boolean>(false);
-  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
-  const [isDesktopTelemetryCollapsed, setIsDesktopTelemetryCollapsed] = useState<boolean>(false);
+  const [isTelemetryOpen, setIsTelemetryOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    return !coarse && window.innerWidth >= 1024 && window.innerHeight >= 540;
+  });
+  const [isMorePanelOpen, setIsMorePanelOpen] = useState<boolean>(false);
+  const [isViewerExpandedState, setIsViewerExpandedState] = useState<boolean>(false);
+  const [isExpandedQualityOpen, setIsExpandedQualityOpen] = useState<boolean>(false);
+  const [isExpandedControlsVisible, setIsExpandedControlsVisible] = useState<boolean>(true);
+  const [isControlFocusedWithin, setIsControlFocusedWithin] = useState<boolean>(false);
+  const [isPointerInsideControls, setIsPointerInsideControls] = useState<boolean>(false);
+  const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerHeight > window.innerWidth;
+  });
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 768;
+  });
+  const [isRotateHintDismissed, setIsRotateHintDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem('iguananet_rotate_hint_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const autoHideTimerRef = useRef<number | null>(null);
+  const isViewerExpandedRef = useRef<boolean>(false);
+  isViewerExpandedRef.current = isViewerExpandedState;
+  const isExpandedControlsVisibleRef = useRef<boolean>(true);
+  isExpandedControlsVisibleRef.current = isExpandedControlsVisible;
+  const toggleExpandRef = useRef<() => void>(() => {});
+
+  const clearAutoHideTimer = useCallback(() => {
+    if (autoHideTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(autoHideTimerRef.current);
+      autoHideTimerRef.current = null;
+    }
+  }, []);
+
+  const hasOpenBlockingPanel =
+    isTelemetryOpen ||
+    isMorePanelOpen ||
+    isExpandedQualityOpen ||
+    isBriefModalOpen ||
+    Boolean(activeReport) ||
+    Boolean(pendingHeavyConfirm) ||
+    isContextRecovering ||
+    !hasRequestedModel ||
+    Boolean(uploadError) ||
+    isControlFocusedWithin ||
+    isPointerInsideControls;
+
+  const keepControlsOpenRef = useRef<boolean>(false);
+  keepControlsOpenRef.current = hasOpenBlockingPanel;
+
+  const scheduleAutoHide = useCallback(() => {
+    clearAutoHideTimer();
+    if (typeof window === 'undefined') return;
+    if (!isViewerExpandedRef.current || keepControlsOpenRef.current) return;
+    autoHideTimerRef.current = window.setTimeout(() => {
+      autoHideTimerRef.current = null;
+      if (isViewerExpandedRef.current && !keepControlsOpenRef.current) {
+        setIsExpandedControlsVisible(false);
+      }
+    }, 3000);
+  }, [clearAutoHideTimer]);
+
+  const wakeExpandedControls = useCallback(() => {
+    if (!isViewerExpandedRef.current) return;
+    if (!isExpandedControlsVisibleRef.current) {
+      setIsExpandedControlsVisible(true);
+    }
+    scheduleAutoHide();
+  }, [scheduleAutoHide]);
+
+  const wakeExpandedControlsRef = useRef(wakeExpandedControls);
+  wakeExpandedControlsRef.current = wakeExpandedControls;
+
+  useEffect(() => {
+    if (!isViewerExpandedState) {
+      clearAutoHideTimer();
+      setIsExpandedControlsVisible(true);
+      return;
+    }
+    if (hasOpenBlockingPanel) {
+      clearAutoHideTimer();
+      setIsExpandedControlsVisible(true);
+      return;
+    }
+    scheduleAutoHide();
+    return () => clearAutoHideTimer();
+  }, [isViewerExpandedState, hasOpenBlockingPanel, scheduleAutoHide, clearAutoHideTimer]);
+
+  const handleExpandedChange = useCallback(
+    (expanded: boolean) => {
+      setIsViewerExpandedState(expanded);
+      isViewerExpandedRef.current = expanded;
+      setIsExpandedQualityOpen(false);
+      setIsMorePanelOpen(false);
+      if (expanded) {
+        // Always start expanded mode clean with telemetry collapsed and controls revealed for 3s
+        setIsTelemetryOpen(false);
+        setIsExpandedControlsVisible(true);
+      } else {
+        setIsControlFocusedWithin(false);
+        setIsPointerInsideControls(false);
+        clearAutoHideTimer();
+      }
+      onExpandedChange?.(expanded);
+    },
+    [onExpandedChange, clearAutoHideTimer]
+  );
+
+  const handleDismissRotateHint = useCallback(() => {
+    setIsRotateHintDismissed(true);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem('iguananet_rotate_hint_dismissed', '1');
+      } catch {
+        // Ignore storage errors in private browsing
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncOrientationState = () => {
+      const w = window.visualViewport?.width ?? window.innerWidth;
+      const h = window.visualViewport?.height ?? window.innerHeight;
+      setIsPortraitViewport(h > w);
+      setIsCompactViewport(w < 768);
+    };
+
+    syncOrientationState();
+    window.addEventListener('resize', syncOrientationState);
+    window.addEventListener('orientationchange', syncOrientationState);
+    window.visualViewport?.addEventListener('resize', syncOrientationState);
+    return () => {
+      window.removeEventListener('resize', syncOrientationState);
+      window.removeEventListener('orientationchange', syncOrientationState);
+      window.visualViewport?.removeEventListener('resize', syncOrientationState);
+    };
+  }, []);
 
   const hasRequestedModelRef = useRef<boolean>(false);
   hasRequestedModelRef.current = hasRequestedModel;
@@ -219,8 +393,29 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   isCoarsePointerRef.current = isCoarsePointer;
   const reportFpsSampleRef = useRef(reportFpsSample);
   reportFpsSampleRef.current = reportFpsSample;
-  const isStageModeRef = useRef(isStageMode);
-  isStageModeRef.current = isStageMode;
+  const reportWebglContextLossRef = useRef(reportWebglContextLoss);
+  reportWebglContextLossRef.current = reportWebglContextLoss;
+  const isTheaterModeRef = useRef(isTheaterMode);
+  isTheaterModeRef.current = isTheaterMode;
+
+  const getSharedDracoLoader = useCallback((): DRACOLoader => {
+    if (!dracoLoaderRef.current) {
+      const loader = new DRACOLoader();
+      loader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+      loader.preload();
+      dracoLoaderRef.current = loader;
+    }
+    return dracoLoaderRef.current;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (dracoLoaderRef.current) {
+        dracoLoaderRef.current.dispose();
+        dracoLoaderRef.current = null;
+      }
+    };
+  }, []);
 
   // Herramienta MEDIR (Raycaster 3D + Etiquetas proyectadas por ref)
   const [isMeasureMode, setIsMeasureMode] = useState<boolean>(false);
@@ -338,9 +533,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     keyLight: THREE.DirectionalLight | null;
     currentMeshGroup: THREE.Group | null;
     pmremGenerator: THREE.PMREMGenerator | null;
+    envTarget: THREE.WebGLRenderTarget | null;
     guideLinesGroup: THREE.Group | null;
     measureGroup: THREE.Group | null;
     emitMainDebug: (() => void) | null;
+    syncLayoutResize: (() => void) | null;
   }>({
     scene: null,
     camera: null,
@@ -349,9 +546,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     keyLight: null,
     currentMeshGroup: null,
     pmremGenerator: null,
+    envTarget: null,
     guideLinesGroup: null,
     measureGroup: null,
-    emitMainDebug: null
+    emitMainDebug: null,
+    syncLayoutResize: null
   });
 
   const uploadedModelRef = useRef<{
@@ -363,35 +562,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   });
 
   // PASO 3: LIMPIEZA PROFUNDA DE MEMORIA GPU (.dispose())
-  // Libera geometrías, materiales y texturas al cambiar de modelo para evitar memory leaks
-  const disposeGroup = (group: THREE.Group) => {
-    while (group.children.length > 0) {
-      const obj = group.children[0];
-      obj.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          const mesh = child as THREE.Mesh;
-          if (mesh.geometry) mesh.geometry.dispose();
-          if (mesh.material) {
-            if (Array.isArray(mesh.material)) {
-              mesh.material.forEach((mat) => mat.dispose());
-            } else {
-              mesh.material.dispose();
-            }
-          }
-        } else if ((child as THREE.Line).isLine) {
-          const line = child as THREE.Line;
-          if (line.geometry) line.geometry.dispose();
-          if (line.material) {
-            if (Array.isArray(line.material)) {
-              line.material.forEach((mat) => mat.dispose());
-            } else {
-              line.material.dispose();
-            }
-          }
-        }
-      });
-      group.remove(obj);
-    }
+  // Libera geometrías, materiales (incluidos originales en wireframe) y texturas al cambiar de modelo para evitar memory leaks
+  const disposeGroup = (
+    group: THREE.Group,
+    extraMaterials?: Iterable<THREE.Material | THREE.Material[]>
+  ) => {
+    disposeGroupChildren(group, extraMaterials);
   };
 
   const formatDistanceMeters = (meters: number): string => {
@@ -1126,14 +1302,18 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     ) => {
       if (!sceneRefs.current.scene) return;
 
-      // 1. Limpieza profunda en la GPU del modelo anterior
+      // 1. Limpieza profunda en la GPU del modelo anterior (geometrías, materiales, texturas y mapa PBR original)
       if (sceneRefs.current.currentMeshGroup) {
         sceneRefs.current.scene.remove(sceneRefs.current.currentMeshGroup);
-        disposeGroup(sceneRefs.current.currentMeshGroup);
+        disposeGroup(
+          sceneRefs.current.currentMeshGroup,
+          uploadedModelRef.current.originalMaterialsMap.values()
+        );
       }
 
       const wrapper = new THREE.Group();
       uploadedModelRef.current.originalMaterialsMap.clear();
+      uploadedModelRef.current.object = null;
 
       let totalVerts = 0;
 
@@ -1298,8 +1478,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         if (sceneRefs.current.scene) {
           if (sceneRefs.current.currentMeshGroup) {
             sceneRefs.current.scene.remove(sceneRefs.current.currentMeshGroup);
-            disposeGroup(sceneRefs.current.currentMeshGroup);
+            disposeGroup(
+              sceneRefs.current.currentMeshGroup,
+              uploadedModelRef.current.originalMaterialsMap.values()
+            );
           }
+          uploadedModelRef.current.originalMaterialsMap.clear();
+          uploadedModelRef.current.object = null;
           const fallbackGroup = buildCompositeModel(modelId, wireframeMode);
           sceneRefs.current.scene.add(fallbackGroup);
           sceneRefs.current.currentMeshGroup = fallbackGroup;
@@ -1330,11 +1515,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         });
         setIsValidatorDropdownOpen(false);
 
-        // Inicializar decodificador DRACO con WebAssembly oficial de Google CDN
-        const dracoLoader = new DRACOLoader();
-        dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+        // Reutilizar instancia única de DRACOLoader (WASM oficial Google CDN)
+        const dracoLoader = getSharedDracoLoader();
 
-        // Inicializar cargador GLTF conectado al decodificador DRACO
+        // Inicializar cargador GLTF conectado al decodificador DRACO compartido
         const gltfLoader = new GLTFLoader();
         gltfLoader.setDRACOLoader(dracoLoader);
         gltfLoader.setCrossOrigin('anonymous');
@@ -1343,8 +1527,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           buffer,
           basePath,
           (gltf) => {
-            dracoLoader.dispose();
-            if (seq !== loadSeqRef.current) return;
+            if (seq !== loadSeqRef.current) {
+              disposeObject3D(gltf.scene);
+              return;
+            }
             const hasDraco = Boolean(
               gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
             );
@@ -1359,7 +1545,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             );
           },
           (err) => {
-            dracoLoader.dispose();
             triggerProceduralFallback(err);
           }
         );
@@ -1367,7 +1552,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         triggerProceduralFallback(err);
       }
     },
-    [processLoadedAsset, buildCompositeModel, setupExplodedComponents, language]
+    [processLoadedAsset, buildCompositeModel, setupExplodedComponents, getSharedDracoLoader, language]
   );
 
   // ============================================================================
@@ -1411,6 +1596,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     let mainContextLostCount = 0;
     let mainContextRestoredCount = 0;
     let isMainContextLost = false;
+    let isDisposed = false;
+    let isIntersectionVisible = true;
+    let isDocumentHidden = typeof document !== 'undefined' ? document.hidden : false;
+    let animId = 0;
+    let autoExplodeAccumulatedMs = 0;
 
     const emitMainDebug = () => {
       if (!IS_DEBUG_MODE || !renderer) return;
@@ -1443,35 +1633,23 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       });
     };
 
-    const onContextLost = (event: Event) => {
-      event.preventDefault();
-      console.warn('WebGL context lost in IguanaInspectionBay');
-      setWebglError(true);
-      if (IS_DEBUG_MODE) {
-        mainContextLostCount += 1;
-        isMainContextLost = true;
-        emitMainDebug();
+    const bakeRoomEnvironment = () => {
+      if (!sceneRefs.current.pmremGenerator) {
+        sceneRefs.current.pmremGenerator = new THREE.PMREMGenerator(renderer);
       }
+      const pmrem = sceneRefs.current.pmremGenerator;
+      sceneRefs.current.envTarget?.dispose();
+      const roomEnv = new RoomEnvironment();
+      const envTarget = pmrem.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      sceneRefs.current.envTarget = envTarget;
+      scene.environment = envTarget.texture;
     };
 
-    const onContextRestored = () => {
-      mainContextRestoredCount += 1;
-      isMainContextLost = false;
-      emitMainDebug();
-    };
-
-    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
-    if (IS_DEBUG_MODE) {
-      renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
-      registerResetMinFpsHandler(() => {
-        perfMonitorRef.current.recentFpsSamples = [];
-        perfMonitorRef.current.minFps =
-          perfMonitorRef.current.deltas.length > 0 ? perfMonitorRef.current.fps : null;
-        emitMainDebug();
-      });
-    }
-
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, initialQuality.maxPixelRatio)
     );
@@ -1483,7 +1661,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     container.appendChild(renderer.domElement);
     sceneRefs.current.renderer = renderer;
     sceneRefs.current.emitMainDebug = emitMainDebug;
-    emitMainDebug();
 
     // 4. OrbitControls con amortiguación suave
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -1491,15 +1668,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     controls.dampingFactor = 0.05;
     controls.maxDistance = 20;
     controls.minDistance = 1.2;
-    const lockedNow = isStageModeRef.current;
+    const lockedNow = isViewerExpandedRef.current;
     renderer.domElement.style.touchAction = lockedNow ? 'none' : 'pan-y';
     renderer.domElement.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
     sceneRefs.current.controls = controls;
 
     // 5. Entorno RoomEnvironment (previene modelos PBR negros sin luz HDRI externa)
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    sceneRefs.current.pmremGenerator = pmremGenerator;
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    bakeRoomEnvironment();
 
     // 6. Plataforma de iluminación de estudio de inspección
     const keyLight = new THREE.DirectionalLight(0xffeedd, 2.0);
@@ -1572,12 +1747,38 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     scene.add(measureGroup);
     sceneRefs.current.measureGroup = measureGroup;
 
-    // Raycaster sobre canvas para herramienta MEDIR sin interferir con OrbitControls
+    // Raycaster sobre canvas para MEDIR + detector unificado de doble toque/doble clic compatible con OrbitControls
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let measureDownPos: { x: number; y: number; pointerId: number } | null = null;
+    const activePointers = new Map<
+      number,
+      { startX: number; startY: number; pointerType: string; moved: boolean }
+    >();
+    let gestureHadMultiTouch = false;
+    let lastCleanTap: { x: number; y: number; time: number; pointerType: string } | null = null;
 
     const onCanvasPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        return;
+      }
+
+      activePointers.set(e.pointerId, {
+        startX: e.clientX,
+        startY: e.clientY,
+        pointerType: e.pointerType,
+        moved: false
+      });
+
+      if (activePointers.size >= 2) {
+        gestureHadMultiTouch = true;
+        lastCleanTap = null;
+      }
+
+      if (isViewerExpandedRef.current) {
+        wakeExpandedControlsRef.current();
+      }
+
       if (!isMeasureModeRef.current || e.button !== 0) {
         measureDownPos = null;
         return;
@@ -1585,7 +1786,72 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       measureDownPos = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
     };
 
+    const onCanvasPointerMove = (e: PointerEvent) => {
+      const tracked = activePointers.get(e.pointerId);
+      if (tracked && !tracked.moved) {
+        const moveThreshold = tracked.pointerType === 'mouse' ? 4 : 8;
+        if (Math.hypot(e.clientX - tracked.startX, e.clientY - tracked.startY) > moveThreshold) {
+          tracked.moved = true;
+        }
+      }
+      if (isViewerExpandedRef.current && e.pointerType === 'mouse') {
+        wakeExpandedControlsRef.current();
+      }
+    };
+
+    const onCanvasPointerCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
+        gestureHadMultiTouch = false;
+      }
+      lastCleanTap = null;
+      if (measureDownPos && measureDownPos.pointerId === e.pointerId) {
+        measureDownPos = null;
+      }
+    };
+
     const onCanvasPointerUp = (e: PointerEvent) => {
+      const tracked = activePointers.get(e.pointerId);
+      activePointers.delete(e.pointerId);
+      const hadMultiTouch = gestureHadMultiTouch || activePointers.size > 0;
+      if (activePointers.size === 0) {
+        gestureHadMultiTouch = false;
+      }
+
+      const isCleanTap =
+        Boolean(tracked) &&
+        !tracked!.moved &&
+        !hadMultiTouch &&
+        activePointers.size === 0;
+
+      if (isCleanTap) {
+        const now = performance.now();
+        if (
+          !isMeasureModeRef.current &&
+          lastCleanTap &&
+          lastCleanTap.pointerType === e.pointerType &&
+          now - lastCleanTap.time <= 320 &&
+          Math.hypot(e.clientX - lastCleanTap.x, e.clientY - lastCleanTap.y) <= 28
+        ) {
+          lastCleanTap = null;
+          measureDownPos = null;
+          soundEngine.playClickSound();
+          toggleExpandRef.current();
+          return;
+        }
+        lastCleanTap = {
+          x: e.clientX,
+          y: e.clientY,
+          time: now,
+          pointerType: e.pointerType
+        };
+        if (isViewerExpandedRef.current && !isExpandedControlsVisibleRef.current) {
+          wakeExpandedControlsRef.current();
+        }
+      } else if (hadMultiTouch || tracked?.moved) {
+        lastCleanTap = null;
+      }
+
       if (!isMeasureModeRef.current || !measureDownPos || e.pointerId !== measureDownPos.pointerId) {
         return;
       }
@@ -1659,16 +1925,18 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     };
 
     renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+    renderer.domElement.addEventListener('pointermove', onCanvasPointerMove);
     renderer.domElement.addEventListener('pointerup', onCanvasPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onCanvasPointerCancel);
 
     // Política cero-descarga anticipada: ningún .glb se descarga hasta que el usuario lo pida.
-    // Solo si se reconstruyó el WebGLRenderer por cambio de calidad tras haber cargado un modelo, lo re-hidratamos desde memoria/estado.
-    if (hasRequestedModelRef.current) {
+    // Solo si se reconstruyó el WebGLRenderer por cambio de calidad o faltan recursos tras restaurarse el contexto, re-hidratamos desde memoria/estado.
+    const hydrateActiveModelFromCache = () => {
+      if (!hasRequestedModelRef.current || isDisposed) return;
       const cached = latestAssetBufferRef.current;
       if (cached?.buffer && (cached.kind === 'glb' || cached.kind === 'gltf-embedded')) {
         const meta = BLENDER_MODELS_REGISTRY[activeModelIdRef.current];
-        const dracoLoader = new DRACOLoader();
-        dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+        const dracoLoader = getSharedDracoLoader();
         const gltfLoader = new GLTFLoader();
         gltfLoader.setDRACOLoader(dracoLoader);
         gltfLoader.setCrossOrigin('anonymous');
@@ -1676,7 +1944,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           cached.buffer,
           '',
           (gltf) => {
-            dracoLoader.dispose();
+            if (isDisposed) {
+              disposeObject3D(gltf.scene);
+              return;
+            }
             const hasDraco = Boolean(
               gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
             );
@@ -1691,8 +1962,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             );
           },
           () => {
-            dracoLoader.dispose();
-            loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+            if (!isDisposed) {
+              loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+            }
           }
         );
       } else if (cached?.kind === 'procedural') {
@@ -1703,12 +1975,14 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       } else if ((cached?.kind === 'obj' || cached?.kind === 'stl') && uploadedFileRef.current) {
         const pendingUpload = uploadedFileRef.current;
         void Promise.resolve().then(async () => {
+          if (isDisposed) return;
           const ext = pendingUpload.name.split('.').pop()?.toLowerCase();
           if (ext === 'obj') {
             const [text, { OBJLoader }] = await Promise.all([
               pendingUpload.text(),
               import('three/examples/jsm/loaders/OBJLoader.js')
             ]);
+            if (isDisposed) return;
             const obj = new OBJLoader().parse(text);
             processLoadedAsset(obj, pendingUpload.name, false, 3.2, isWireframeRef.current, 'SIN COMPRESIÓN', pendingUpload.size);
           } else if (ext === 'stl') {
@@ -1716,6 +1990,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               pendingUpload.arrayBuffer(),
               import('three/examples/jsm/loaders/STLLoader.js')
             ]);
+            if (isDisposed) return;
             const geo = new STLLoader().parse(buffer);
             const mat = new THREE.MeshStandardMaterial({ color: 0x99eeff, metalness: 0.85, roughness: 0.2 });
             const group = new THREE.Group();
@@ -1726,17 +2001,51 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       } else {
         loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
       }
+    };
+
+    const needsModelReloadAfterRestore = (): boolean => {
+      if (!hasRequestedModelRef.current) return false;
+      const group = sceneRefs.current.currentMeshGroup;
+      if (!group || group.children.length === 0) return true;
+      let broken = false;
+      group.traverse((child) => {
+        if (broken) return;
+        const withMat = child as THREE.Object3D & { material?: THREE.Material | THREE.Material[] };
+        if (!withMat.material) return;
+        const mats = Array.isArray(withMat.material) ? withMat.material : [withMat.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          const record = mat as unknown as Record<string, unknown>;
+          for (const key of Object.keys(record)) {
+            const val = record[key];
+            if (val && typeof val === 'object' && (val as THREE.Texture).isTexture) {
+              const img = (val as THREE.Texture).image as HTMLImageElement | undefined;
+              if (img && typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement) {
+                if (!img.complete || img.naturalWidth === 0) {
+                  broken = true;
+                  return;
+                }
+              }
+            }
+          }
+        }
+      });
+      return broken;
+    };
+
+    if (hasRequestedModelRef.current) {
+      hydrateActiveModelFromCache();
     }
 
-    // 7. Bucle de renderizado a 60 FPS con auto-rotación, auto-explosión y pausa fuera de pantalla
-    let animId = 0;
-    let isVisible = true;
-    let isDisposed = false;
+    // 7. Bucle de renderizado a 60 FPS con pausa en document.hidden / fuera de pantalla y reanudación sin saltos
     const initPerfTime = performance.now();
     let lastExplodeUiUpdate = initPerfTime;
     perfMonitorRef.current.lastTime = initPerfTime;
     perfMonitorRef.current.lastUiUpdate = initPerfTime;
     perfMonitorRef.current.deltas = [];
+
+    const canAnimate = (): boolean =>
+      !isDisposed && !isMainContextLost && isIntersectionVisible && !isDocumentHidden;
 
     const stopLoop = () => {
       if (animId !== 0) {
@@ -1747,17 +2056,19 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     };
 
     const animate = () => {
-      if (!isVisible || isDisposed) {
+      if (!canAnimate()) {
         animId = 0;
         return;
       }
 
       const now = performance.now();
       const perf = perfMonitorRef.current;
+      let frameDeltaMs = 16.67;
       if (perf.lastTime > 0) {
-        const delta = now - perf.lastTime;
-        if (delta > 0 && delta < 1000) {
-          perf.deltas.push(delta);
+        const rawDelta = now - perf.lastTime;
+        if (rawDelta > 0 && rawDelta < 1000) {
+          frameDeltaMs = rawDelta;
+          perf.deltas.push(rawDelta);
           if (perf.deltas.length > 30) {
             perf.deltas.shift();
           }
@@ -1767,7 +2078,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           perf.fps = Math.round(1000 / avgDelta);
 
           if (IS_DEBUG_MODE) {
-            const instFps = Math.max(1, Math.round(1000 / delta));
+            const instFps = Math.max(1, Math.round(1000 / rawDelta));
             perf.recentFpsSamples.push({ t: now, fps: instFps });
             while (
               perf.recentFpsSamples.length > 0 &&
@@ -1788,14 +2099,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       perf.lastTime = now;
 
       const shouldUpdateUi = now - perf.lastUiUpdate >= 500;
+      const clampedDeltaMs = Math.min(frameDeltaMs, 50);
 
       if (sceneRefs.current.currentMeshGroup && autoRotateRef.current) {
-        sceneRefs.current.currentMeshGroup.rotation.y += 0.005;
+        sceneRefs.current.currentMeshGroup.rotation.y += 0.005 * (clampedDeltaMs / 16.6667);
       }
 
       if (autoExplodeRef.current) {
-        const time = now * 0.0014;
-        const factor = (Math.sin(time) + 1) * 0.45;
+        autoExplodeAccumulatedMs += clampedDeltaMs;
+        const factor = (Math.sin(autoExplodeAccumulatedMs * 0.0014) + 1) * 0.45;
         explodeFactorRef.current = factor;
         applyExplosion();
         if (now - lastExplodeUiUpdate >= 100) {
@@ -1841,62 +2153,192 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       }
 
       animId = 0;
-      if (isVisible && !isDisposed) {
+      if (canAnimate()) {
         animId = requestAnimationFrame(animate);
       }
     };
 
-    const startLoop = () => {
-      if (!isVisible || isDisposed || animId !== 0) return;
-      perfMonitorRef.current.lastTime = performance.now();
-      animId = requestAnimationFrame(animate);
+    const syncLoopState = () => {
+      if (!canAnimate()) {
+        stopLoop();
+      } else if (animId === 0) {
+        perfMonitorRef.current.lastTime = performance.now();
+        animId = requestAnimationFrame(animate);
+      }
     };
 
-    startLoop();
+    // Listeners WebGL Context Lost / Restored (no duplican la recuperación interna de Three.js)
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      isMainContextLost = true;
+      mainContextLostCount += 1;
+      console.warn('WebGL context lost in IguanaInspectionBay');
+      syncLoopState();
+      setIsContextRecovering(true);
+      setIsContextSlowRecovery(false);
+      if (contextRecoveryTimerRef.current !== null) {
+        window.clearTimeout(contextRecoveryTimerRef.current);
+      }
+      contextRecoveryTimerRef.current = window.setTimeout(() => {
+        contextRecoveryTimerRef.current = null;
+        if (!isDisposed && isMainContextLost) {
+          setIsContextSlowRecovery(true);
+        }
+      }, 8000);
+      reportWebglContextLossRef.current();
+      emitMainDebug();
+    };
+
+    const onContextRestored = () => {
+      if (contextRecoveryTimerRef.current !== null) {
+        window.clearTimeout(contextRecoveryTimerRef.current);
+        contextRecoveryTimerRef.current = null;
+      }
+      isMainContextLost = false;
+      mainContextRestoredCount += 1;
+      setIsContextRecovering(false);
+      setIsContextSlowRecovery(false);
+      setWebglError(false);
+
+      // Re-hornear solo el entorno PMREM (offscreen FBO perdido) y validar si el modelo activo necesita recarga
+      bakeRoomEnvironment();
+      applyViewportResize(true);
+      if (needsModelReloadAfterRestore()) {
+        hydrateActiveModelFromCache();
+      }
+      emitMainDebug();
+      syncLoopState();
+    };
+
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+    if (IS_DEBUG_MODE) {
+      registerResetMinFpsHandler(() => {
+        perfMonitorRef.current.recentFpsSamples = [];
+        perfMonitorRef.current.minFps =
+          perfMonitorRef.current.deltas.length > 0 ? perfMonitorRef.current.fps : null;
+        emitMainDebug();
+      });
+    }
+    emitMainDebug();
+
+    // Redimensionamiento responsivo unificado: ResizeObserver + visualViewport/orientationchange con debounce corto y alineación rAF
+    let resizeDebounceId = 0;
+    let resizeRafId = 0;
+    let lastObservedWidth = Math.round(container.clientWidth || width);
+    let lastObservedHeight = Math.round(container.clientHeight || height);
+    let lastObservedPr = renderer.getPixelRatio();
+
+    const applyViewportResize = (forceRender = false) => {
+      if (isDisposed || !renderer) return;
+      const rect = container.getBoundingClientRect();
+      const nextWidth = Math.round(container.clientWidth || rect.width);
+      const nextHeight = Math.round(container.clientHeight || rect.height);
+      if (nextWidth <= 0 || nextHeight <= 0) return;
+
+      const targetPr = Math.min(
+        window.devicePixelRatio || 1,
+        qualityProfileRef.current.maxPixelRatio
+      );
+      if (
+        !forceRender &&
+        nextWidth === lastObservedWidth &&
+        nextHeight === lastObservedHeight &&
+        targetPr === lastObservedPr
+      ) {
+        return;
+      }
+
+      lastObservedWidth = nextWidth;
+      lastObservedHeight = nextHeight;
+      lastObservedPr = targetPr;
+
+      if (renderer.getPixelRatio() !== targetPr) {
+        renderer.setPixelRatio(targetPr);
+      }
+      camera.aspect = nextWidth / nextHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nextWidth, nextHeight, false);
+      syncMeasureProjections();
+      if (canAnimate()) {
+        renderer.render(scene, camera);
+      }
+      emitMainDebug();
+    };
+
+    const scheduleDebouncedResize = () => {
+      window.clearTimeout(resizeDebounceId);
+      resizeDebounceId = window.setTimeout(() => {
+        resizeDebounceId = 0;
+        cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          applyViewportResize(false);
+        });
+      }, 80);
+    };
+
+    sceneRefs.current.syncLayoutResize = scheduleDebouncedResize;
+
+    const handleVisibilityChange = () => {
+      isDocumentHidden = typeof document !== 'undefined' ? document.hidden : false;
+      syncLoopState();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     // Pausar renderizado cuando el visor sale de pantalla y reanudar al volver
     const intersectionObserver = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
-        isVisible = entry.isIntersecting;
-        if (isVisible) {
-          startLoop();
-        } else {
-          stopLoop();
-        }
+        isIntersectionVisible = entry.isIntersecting;
+        syncLoopState();
       },
       { threshold: 0.01 }
     );
     intersectionObserver.observe(container);
 
-    // Observer de redimensionamiento responsivo
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const cr = entry.contentRect;
-        if (cr.width > 0 && cr.height > 0) {
-          camera.aspect = cr.width / cr.height;
-          camera.updateProjectionMatrix();
-          renderer.setSize(cr.width, cr.height);
-          emitMainDebug();
-        }
-      }
+    const resizeObserver = new ResizeObserver(() => {
+      scheduleDebouncedResize();
     });
     resizeObserver.observe(container);
+    window.addEventListener('orientationchange', scheduleDebouncedResize);
+    window.visualViewport?.addEventListener('resize', scheduleDebouncedResize);
+    window.visualViewport?.addEventListener('scroll', scheduleDebouncedResize);
+
+    syncLoopState();
 
     return () => {
       isDisposed = true;
+      window.clearTimeout(resizeDebounceId);
+      cancelAnimationFrame(resizeRafId);
+      if (contextRecoveryTimerRef.current !== null) {
+        window.clearTimeout(contextRecoveryTimerRef.current);
+        contextRecoveryTimerRef.current = null;
+      }
       stopLoop();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       intersectionObserver.disconnect();
       resizeObserver.disconnect();
+      window.removeEventListener('orientationchange', scheduleDebouncedResize);
+      window.visualViewport?.removeEventListener('resize', scheduleDebouncedResize);
+      window.visualViewport?.removeEventListener('scroll', scheduleDebouncedResize);
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onCanvasPointerMove);
       renderer.domElement.removeEventListener('pointerup', onCanvasPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onCanvasPointerCancel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       if (IS_DEBUG_MODE) {
-        renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
         registerResetMinFpsHandler(null);
       }
 
+      controls.dispose();
+      grid.dispose();
+
+      if (sceneRefs.current.guideLinesGroup) {
+        disposeGroup(sceneRefs.current.guideLinesGroup);
+      }
       if (sceneRefs.current.measureGroup) {
         disposeGroup(sceneRefs.current.measureGroup);
       }
@@ -1904,24 +2346,40 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       pendingRenderItemRef.current = null;
 
       if (sceneRefs.current.currentMeshGroup) {
-        disposeGroup(sceneRefs.current.currentMeshGroup);
+        disposeGroup(
+          sceneRefs.current.currentMeshGroup,
+          uploadedModelRef.current.originalMaterialsMap.values()
+        );
+      } else {
+        for (const mat of uploadedModelRef.current.originalMaterialsMap.values()) {
+          disposeMaterialTree(mat);
+        }
       }
+      uploadedModelRef.current.originalMaterialsMap.clear();
+      uploadedModelRef.current.object = null;
+
       barGeo.dispose();
       capGeo.dispose();
       barMat.dispose();
       capMat.dispose();
       labelTex.dispose();
       labelMat.dispose();
-      pmremGenerator.dispose();
+      sceneRefs.current.envTarget?.dispose();
+      sceneRefs.current.envTarget = null;
+      scene.environment = null;
+      sceneRefs.current.pmremGenerator?.dispose();
+      sceneRefs.current.pmremGenerator = null;
+
       try {
-        renderer.forceContextLoss();
         renderer.dispose();
       } catch (e) {
         console.warn('Renderer cleanup warning:', e);
       }
       sceneRefs.current.renderer = null;
+      sceneRefs.current.controls = null;
       sceneRefs.current.keyLight = null;
       sceneRefs.current.emitMainDebug = null;
+      sceneRefs.current.syncLayoutResize = null;
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
@@ -1933,7 +2391,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     buildCompositeModel,
     setupExplodedComponents,
     applyExplosion,
-    syncMeasureProjections
+    syncMeasureProjections,
+    getSharedDracoLoader
   ]);
 
   // Actualizar pixelRatio, sombras y telemetría cuando cambia el perfil sin requerir nuevo contexto WebGL (ej. MEDIO <-> BAJO)
@@ -1949,7 +2408,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const w = container.clientWidth || 800;
       const h = container.clientHeight || 500;
       if (w > 0 && h > 0) {
-        renderer.setSize(w, h);
+        renderer.setSize(w, h, false);
       }
     }
 
@@ -1968,6 +2427,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     sceneRefs.current.emitMainDebug?.();
   }, [qualityProfile, qualityMode, qualityTier]);
 
+  // Sincronizar layout tras cambios de expandido/teatro/telemetría usando el mismo debounce de ResizeObserver
+  useEffect(() => {
+    sceneRefs.current.syncLayoutResize?.();
+  }, [isViewerExpandedState, isTheaterMode, isTelemetryOpen]);
+
   // Mantener refs sincronizadas con el estado reactivo
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -1982,9 +2446,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     applyExplosion(explodeFactorRef.current);
   }, [showGuideLines, applyExplosion]);
 
-  // Sincronizar touch-action: none y overscroll-behavior: none mientras el visor esté enfocado (o en Stage Mode)
+  // Sincronizar touch-action: none y overscroll-behavior: none mientras el visor esté enfocado o expandido
   useEffect(() => {
-    const isTouchLocked = isCanvasFocused || isStageMode;
+    const isTouchLocked = isCanvasFocused || isViewerExpandedState;
     const container = mountRef.current;
     const domEl = sceneRefs.current.renderer?.domElement;
 
@@ -2008,22 +2472,28 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
       document.body.style.overscrollBehavior = prevBodyOverscroll;
     };
-  }, [isCanvasFocused, isStageMode]);
+  }, [isCanvasFocused, isViewerExpandedState]);
 
-  // Cancelar medición pendiente, salir de modo MEDIR o cerrar hojas móviles con tecla Esc
+  // Cancelar medición pendiente, salir de modo MEDIR o cerrar paneles abiertos con Esc antes de salir de expandido
   useEffect(() => {
     const handleMeasureEsc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+      const targetTag = (e.target as HTMLElement | null)?.tagName;
+      if (targetTag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(targetTag)) return;
 
-      if (isMobileMoreOpen) {
+      if (isExpandedQualityOpen) {
         e.stopPropagation();
-        setIsMobileMoreOpen(false);
+        setIsExpandedQualityOpen(false);
         return;
       }
-      if (isMobileTelemetryOpen) {
+      if (isMorePanelOpen) {
         e.stopPropagation();
-        setIsMobileTelemetryOpen(false);
+        setIsMorePanelOpen(false);
+        return;
+      }
+      if (isTelemetryOpen && isViewerExpandedRef.current) {
+        e.stopPropagation();
+        setIsTelemetryOpen(false);
         return;
       }
 
@@ -2041,7 +2511,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     };
     window.addEventListener('keydown', handleMeasureEsc, true);
     return () => window.removeEventListener('keydown', handleMeasureEsc, true);
-  }, [isMobileMoreOpen, isMobileTelemetryOpen]);
+  }, [isExpandedQualityOpen, isMorePanelOpen, isTelemetryOpen]);
 
   // Reconstruir marcadores 3D y líneas de medición del modelo activo
   useEffect(() => {
@@ -2169,8 +2639,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     if (sceneRefs.current.scene) {
       if (sceneRefs.current.currentMeshGroup) {
         sceneRefs.current.scene.remove(sceneRefs.current.currentMeshGroup);
-        disposeGroup(sceneRefs.current.currentMeshGroup);
+        disposeGroup(
+          sceneRefs.current.currentMeshGroup,
+          uploadedModelRef.current.originalMaterialsMap.values()
+        );
       }
+      uploadedModelRef.current.originalMaterialsMap.clear();
+      uploadedModelRef.current.object = null;
 
       if (decomposed) {
         latestAssetBufferRef.current = {
@@ -2205,8 +2680,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     if (sceneRefs.current.scene) {
       if (sceneRefs.current.currentMeshGroup) {
         sceneRefs.current.scene.remove(sceneRefs.current.currentMeshGroup);
-        disposeGroup(sceneRefs.current.currentMeshGroup);
+        disposeGroup(
+          sceneRefs.current.currentMeshGroup,
+          uploadedModelRef.current.originalMaterialsMap.values()
+        );
       }
+      uploadedModelRef.current.originalMaterialsMap.clear();
+      uploadedModelRef.current.object = null;
 
       if (decomposed) {
         latestAssetBufferRef.current = {
@@ -2351,7 +2831,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         if ((child as THREE.Mesh).isMesh) {
           const mesh = child as THREE.Mesh;
           if (mesh.material) {
+            const orig = uploadedModelRef.current.originalMaterialsMap.get(mesh);
             if (nextWire) {
+              if (orig && mesh.material !== orig) {
+                disposeMaterialTree(mesh.material);
+              }
               // Modo Wireframe Tangerine
               mesh.material = new THREE.MeshStandardMaterial({
                 color: 0xf57e00,
@@ -2359,12 +2843,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 emissiveIntensity: 0.6,
                 wireframe: true
               });
-            } else {
-              // Restaurar material PBR original de Blender
-              const orig = uploadedModelRef.current.originalMaterialsMap.get(mesh);
-              if (orig) {
-                mesh.material = orig;
+            } else if (orig) {
+              if (mesh.material !== orig) {
+                disposeMaterialTree(mesh.material);
               }
+              // Restaurar material PBR original de Blender
+              mesh.material = orig;
             }
           }
         }
@@ -2373,8 +2857,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       // Toggle en modelo procedural de fallback
       if (sceneRefs.current.currentMeshGroup) {
         sceneRefs.current.scene.remove(sceneRefs.current.currentMeshGroup);
-        disposeGroup(sceneRefs.current.currentMeshGroup);
+        disposeGroup(
+          sceneRefs.current.currentMeshGroup,
+          uploadedModelRef.current.originalMaterialsMap.values()
+        );
       }
+      uploadedModelRef.current.originalMaterialsMap.clear();
       const newGroup = buildCompositeModel(activeModelId, nextWire);
       sceneRefs.current.scene.add(newGroup);
       sceneRefs.current.currentMeshGroup = newGroup;
@@ -2472,9 +2960,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             });
           }
 
-          // Official Google CDN DRACO Decoder setup (Mandato SGX)
-          const dracoLoader = new DRACOLoader();
-          dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+          // Reutilizar instancia única de DRACOLoader (Mandato SGX)
+          const dracoLoader = getSharedDracoLoader();
 
           const gltfLoader = new GLTFLoader();
           gltfLoader.setDRACOLoader(dracoLoader);
@@ -2484,8 +2971,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             buffer,
             '',
             (gltf) => {
-              dracoLoader.dispose();
-              if (seq !== loadSeqRef.current) return;
+              if (seq !== loadSeqRef.current) {
+                disposeObject3D(gltf.scene);
+                return;
+              }
               const hasDraco = Boolean(
                 gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
               );
@@ -2500,7 +2989,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               );
             },
             (err) => {
-              dracoLoader.dispose();
               if (seq !== loadSeqRef.current) return;
               console.error('Error parseando GLTF/DRACO:', err);
               setUploadError('Error parseando el archivo 3D. Asegúrate de que sea un modelo .GLB/.GLTF válido.');
@@ -2567,7 +3055,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         setIsLoadingModel(false);
       }
     },
-    [processLoadedAsset, runGltfValidation]
+    [processLoadedAsset, runGltfValidation, getSharedDracoLoader]
   );
 
   const gltfErrorsMetric =
@@ -2602,7 +3090,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.set('profile', nextId);
-      window.history.replaceState(null, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   };
 
@@ -2612,7 +3100,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     const url = new URL(window.location.href);
     if (url.searchParams.get('profile') !== auditProfileId) {
       url.searchParams.set('profile', auditProfileId);
-      window.history.replaceState(null, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   }, [auditProfileId]);
 
@@ -2622,7 +3110,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     const url = new URL(window.location.href);
     if (url.searchParams.get('model') !== activeModelId) {
       url.searchParams.set('model', activeModelId);
-      window.history.replaceState(null, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   }, [activeModelId]);
 
@@ -2848,11 +3336,40 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
   };
 
-  const isTouchLocked = isCanvasFocused || isStageMode;
+  const isTouchLocked = isCanvasFocused || isViewerExpandedState;
   const activeModelTitle =
     uploadedModelName || BLENDER_MODELS_REGISTRY[activeModelId]?.title || activeModelId;
   const isExplodeReadyBuiltin =
     (activeModelId === 'TERMINAL' || activeModelId === 'ROBOT') && !uploadedModelName;
+
+  const inspectableModels = useMemo(
+    () =>
+      Object.values(BLENDER_MODELS_REGISTRY).filter(
+        (m) => !NON_INSPECTABLE_MODELS.includes(m.id)
+      ),
+    []
+  );
+
+  const handleStepModel = useCallback(
+    (delta: -1 | 1) => {
+      if (inspectableModels.length === 0) return;
+      soundEngine.playClickSound();
+      const currentIdx = inspectableModels.findIndex((m) => m.id === activeModelId);
+      const safeIdx = currentIdx >= 0 ? currentIdx : 0;
+      const nextIdx = (safeIdx + delta + inspectableModels.length) % inspectableModels.length;
+      const nextMeta = inspectableModels[nextIdx];
+      if (!nextMeta) return;
+      prevInitialModelPropRef.current = nextMeta.id;
+      setActiveModelId(nextMeta.id);
+      setUploadedModelName(null);
+      setUploadError(null);
+      setAutoRotate(false);
+      autoRotateRef.current = false;
+      void requestBuiltinModelLoad(nextMeta.id, isWireframeRef.current);
+      onModelChange?.(nextMeta.id);
+    },
+    [inspectableModels, activeModelId, requestBuiltinModelLoad, onModelChange]
+  );
 
   const focusCanvas = () => {
     const container = mountRef.current;
@@ -2952,7 +3469,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             <button
               type="button"
               onClick={handleOpenAuditReport}
-              className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors shadow-sm cursor-pointer"
+              className="viewer-focus-ring min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors duration-150 shadow-sm cursor-pointer"
               title={t.inspectionBay.reportTitle}
             >
               <FileText className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
@@ -2973,7 +3490,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 handleAuditProfileChange(e.target.value);
               }
             }}
-            className="w-full min-h-[44px] sm:min-h-0 bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 rounded px-2.5 py-2 sm:px-2 sm:py-1 text-[11px] sm:text-[10px] font-bold focus:outline-none focus:border-[#F57E00] cursor-pointer"
+            className="viewer-focus-ring w-full min-h-[44px] sm:min-h-0 bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 rounded px-2.5 py-2 sm:px-2 sm:py-1 text-[11px] sm:text-[10px] font-bold transition-colors duration-150 cursor-pointer"
           >
             {AUDIT_PROFILE_LIST.map((profile) => (
               <option key={profile.id} value={profile.id}>
@@ -3086,7 +3603,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 validationState.status === 'validating' ||
                 !latestAssetBufferRef.current?.buffer
               }
-              className="min-h-[44px] sm:min-h-0 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/45 hover:border-[#F57E00] font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="viewer-focus-ring min-h-[44px] sm:min-h-0 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/45 hover:border-[#F57E00] font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {validationState.status === 'validating'
                 ? t.inspectionBay.validatorRunning
@@ -3115,7 +3632,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               <button
                 type="button"
                 onClick={() => setIsValidatorDropdownOpen((prev) => !prev)}
-                className="min-h-[44px] sm:min-h-0 px-2 py-1.5 sm:px-0 sm:py-0 inline-flex items-center gap-1 text-[11px] sm:text-[10px] font-mono-telemetry text-[#99EEFF] hover:text-white cursor-pointer"
+                className="viewer-focus-ring min-h-[44px] sm:min-h-0 px-2 py-1.5 sm:px-0 sm:py-0 rounded inline-flex items-center gap-1 text-[11px] sm:text-[10px] font-mono-telemetry text-[#99EEFF] hover:text-white transition-colors duration-150 cursor-pointer"
               >
                 <span>
                   {isValidatorDropdownOpen
@@ -3192,1098 +3709,1133 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     </>
   );
 
+  const showExpandedChrome = isExpandedControlsVisible || hasOpenBlockingPanel;
+
   return (
-    <div
+    <ExpandableViewer
       id="inspection-bay"
-      className={`relative w-full flex flex-col bg-[#162937] overflow-hidden ${
-        isStageMode
-          ? 'h-dvh-fallback min-h-dvh-fallback'
-          : 'h-full min-h-[68vh] min-h-[68dvh] sm:min-h-[340px] lg:min-h-[580px] border-y border-[#99EEFF]/30'
+      onExpandedChange={handleExpandedChange}
+      className={`relative w-full flex flex-col overflow-hidden ${
+        isTheaterMode
+          ? 'bg-[#091218] h-[68dvh] sm:h-[72dvh] lg:h-[78dvh] min-h-[380px] sm:min-h-[420px] lg:min-h-[580px] lg:max-h-[900px] border-y border-[#99EEFF]/35'
+          : 'bg-[#162937] h-full min-h-[68vh] min-h-[68dvh] sm:min-h-[380px] lg:min-h-[540px] border border-[#99EEFF]/30 sm:rounded-sm'
       }`}
+      expandedClassName="!min-h-dvh-fallback !h-dvh-fallback !max-h-none !border-0 !rounded-none !bg-[#091218]"
     >
-      {/* Hidden shared file input for desktop dock + mobile "Más" bottom sheet */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".glb,.gltf,.obj,.stl,model/gltf-binary,model/gltf+json,application/octet-stream"
-        onChange={onFileInputChange}
-        className="hidden"
-      />
+      {({ isExpanded, toggleExpand }) => {
+        toggleExpandRef.current = toggleExpand;
 
-      {/* Top Inspection Bay Header HUD (hidden in Stage Mode) */}
-      {!isStageMode && (
-        <div className="z-20 bg-[#0e1b24]/90 backdrop-blur-md border-b border-[#99EEFF]/25 px-3 sm:px-6 py-2.5 sm:py-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2.5 h-2.5 bg-[#F57E00] clip-tag-chamfer animate-pulse shrink-0" />
-              <span className="font-heading font-bold text-white tracking-wider text-xs sm:text-sm truncate">
-                VISOR DE INSPECCIÓN // INSPECTION BAY
-              </span>
-            </div>
-            <span className="text-slate-600 hidden sm:inline">|</span>
-            <span className="text-[#99EEFF] font-mono-telemetry hidden md:inline text-[11px]">
-              SHOWCASE 3D // VALIDACIÓN PBR &amp; DRACO
-            </span>
-          </div>
-
-          {/* Active Model Indicator HUD & Brief Mode Trigger */}
-          <div className="flex items-center gap-2 flex-wrap max-w-full min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClickSound();
-                setIsBriefModalOpen(true);
-              }}
-              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 sm:px-2.5 sm:py-1 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black border border-[#99EEFF]/45 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              title={t.hud.briefTooltip}
-            >
-              <Briefcase className="w-3.5 h-3.5" />
-              <span>{t.inspectionBay.briefBtn}</span>
-            </button>
-
-            <span className="text-slate-400 font-mono-telemetry text-[11px] hidden sm:inline">
-              {language === 'es' ? 'PROP EN VISOR:' : 'ACTIVE PROP:'}
-            </span>
-            <div className="min-h-[36px] max-w-full min-w-0 px-2.5 py-1 bg-[#244156]/90 border border-[#99EEFF]/40 text-[#99EEFF] rounded flex items-center gap-2 shadow-sm">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] animate-pulse shrink-0" />
-              <span className="font-heading font-bold text-white text-xs truncate">
-                {activeModelTitle}
-              </span>
-              {isExplodeReadyBuiltin && (
-                <span className="hidden sm:inline px-1.5 py-0.2 bg-[#F57E00]/20 border border-[#F57E00]/50 text-[#F57E00] text-[9px] font-mono-telemetry rounded font-bold shrink-0">
-                  EXPLODE READY
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* < 640px Quick Horizontal Scrollable Model Selector */}
-      {!isStageMode && (
-        <div
-          aria-label={
-            language === 'es' ? 'Selector rápido de modelos 3D' : 'Quick 3D model selector'
-          }
-          className="sm:hidden z-20 w-full bg-[#0b1720]/95 border-b border-[#99EEFF]/20 px-3 py-1.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x shrink-0"
-        >
-          {Object.values(BLENDER_MODELS_REGISTRY).map((meta) => {
-            const isSelected = !uploadedModelName && activeModelId === meta.id;
-            return (
-              <button
-                key={meta.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClickSound();
-                  handleModelSelect(meta.id);
-                }}
-                className={`min-h-[44px] px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_10px_rgba(245,126,0,0.45)]'
-                    : 'bg-[#162937] text-slate-200 border-[#99EEFF]/30 active:border-[#99EEFF]'
-                }`}
-              >
-                {meta.title}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Main 3D Canvas Viewport */}
-      <div
-        ref={mountRef}
-        tabIndex={0}
-        aria-label={
-          language === 'es'
-            ? 'Visor 3D interactivo. Toca para bloquear el scroll y rotar el modelo.'
-            : 'Interactive 3D viewport. Tap to lock scroll and orbit the model.'
-        }
-        onFocus={() => {
-          setIsCanvasFocused(true);
-        }}
-        onBlur={() => {
-          setIsCanvasFocused(false);
-        }}
-        onPointerDown={(e) => {
-          // Only focus/lock when interacting directly with the canvas background/WebGL surface
-          const targetEl = e.target as HTMLElement | null;
-          if (targetEl && targetEl.closest('[data-canvas-ui="true"]')) {
-            return;
-          }
-          focusCanvas();
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragging(true);
-        }}
-        onDragLeave={(e) => {
-          e.preventDefault();
-          setIsDragging(false);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDragging(false);
-          const file = e.dataTransfer.files?.[0];
-          if (file) handleLoadFile(file);
-        }}
-        className={`relative flex-1 w-full h-full select-none outline-none ${
-          isStageMode ? 'min-h-0' : 'min-h-[48vh] min-h-[48dvh] sm:min-h-[250px] lg:min-h-[460px]'
-        } ${isTouchLocked ? 'touch-none overscroll-none' : 'touch-pan-y'} ${
-          isCanvasFocused && !isStageMode ? 'ring-2 ring-inset ring-[#99EEFF]/45' : ''
-        } ${isMeasureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
-      >
-        {/* Projected HTML Measurement Labels (Updated via DOM refs, zero setState per frame) */}
-        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-          {visibleMeasurements.map((m) => (
-            <div
-              key={m.id}
-              ref={(el) => {
-                if (el) {
-                  measureLabelRefs.current.set(m.id, el);
-                } else {
-                  measureLabelRefs.current.delete(m.id);
-                }
-              }}
-              style={{ display: 'none', left: 0, top: 0 }}
-              className="absolute items-center gap-1.5 px-2 py-0.5 rounded bg-[#0e1b24]/92 border border-[#99EEFF]/80 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold shadow-[0_0_12px_rgba(14,27,36,0.9)] whitespace-nowrap"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] shrink-0" />
-              <span>{formatDistanceMeters(m.distanceMeters)}</span>
-            </div>
-          ))}
-          {pendingMeasurePoint && (
-            <div
-              ref={pendingLabelRef}
-              style={{ display: 'none', left: 0, top: 0 }}
-              className="absolute items-center gap-1 px-2 py-0.5 rounded bg-[#F57E00] text-black font-mono-telemetry text-[10px] font-bold shadow-lg whitespace-nowrap"
-            >
-              <span>P1</span>
-            </div>
-          )}
-        </div>
-
-        {/* Touch Focus Lock / Scroll Unlock Indicator (only after model request on coarse pointer devices) */}
-        {!isStageMode && isCoarsePointer && (hasRequestedModel || Boolean(uploadedModelName)) && !pendingHeavyConfirm && (
+        return (
           <div
-            data-canvas-ui="true"
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
-          >
-            {isCanvasFocused ? (
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => {
-                  soundEngine.playClickSound();
-                  blurCanvas();
-                }}
-                className="min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/60 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Unlock className="w-3.5 h-3.5 text-[#F57E00]" />
-                <span>
-                  {language === 'es' ? 'DESBLOQUEAR SCROLL' : 'UNLOCK SCROLL'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => {
-                  soundEngine.playClickSound();
-                  focusCanvas();
-                }}
-                className="min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/85 backdrop-blur-md border border-[#99EEFF]/35 text-slate-200 font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Lock className="w-3.5 h-3.5 text-[#99EEFF]" />
-                <span>
-                  {language === 'es' ? 'ACTIVAR ÓRBITA 3D' : 'LOCK 3D ORBIT'}
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Active Measure Tool Tactical Hint */}
-        {isMeasureMode && !isStageMode && (
-          <div
-            data-canvas-ui="true"
-            className="absolute top-16 sm:top-4 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-[calc(100%-22rem)] z-20 px-3 py-1.5 rounded bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/60 text-[11px] font-mono-telemetry text-slate-200 flex items-center justify-between gap-2 shadow-lg pointer-events-auto"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <Ruler className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
-              <span className="truncate">
-                {pendingMeasurePoint
-                  ? t.inspectionBay.measureHintP2
-                  : t.inspectionBay.measureHintP1}
-              </span>
-            </div>
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                soundEngine.playClickSound();
-                if (pendingPointRef.current) {
-                  pendingPointRef.current = null;
-                  setPendingMeasurePoint(null);
-                } else {
-                  isMeasureModeRef.current = false;
-                  setIsMeasureMode(false);
-                }
-              }}
-              className="min-h-[36px] sm:min-h-0 px-2 py-1 rounded bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/40 text-[10px] font-bold shrink-0 cursor-pointer"
-            >
-              {pendingMeasurePoint
-                ? language === 'es'
-                  ? 'Cancelar P1'
-                  : 'Cancel P1'
-                : language === 'es'
-                  ? 'Salir'
-                  : 'Exit'}
-            </button>
-          </div>
-        )}
-
-        {/* Drag & Drop Overlay */}
-        {isDragging && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/90 backdrop-blur-md border-2 border-dashed border-[#F57E00] pointer-events-none p-4 text-center">
-            <Upload className="w-12 h-12 text-[#F57E00] animate-bounce mb-3" />
-            <p className="text-base font-heading font-bold text-white">
-              SOLTAR ASSET 3D PARA INSPECCIÓN
-            </p>
-            <p className="text-xs text-[#99EEFF] font-mono-telemetry mt-1">
-              Decodificación DRACO v1.5.6 vía Google CDN · PBR RoomEnvironment
-            </p>
-          </div>
-        )}
-
-        {/* WebGL Context Loss / Error State */}
-        {webglError && (
-          <div
-            data-canvas-ui="true"
-            className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#162937]/95 p-6 text-center"
-          >
-            <div className="p-5 bg-[#244156]/90 border border-[#F57E00]/60 rounded-xl max-w-md space-y-3 shadow-2xl">
-              <div className="flex items-center justify-center gap-2 text-[#F57E00]">
-                <Activity className="w-5 h-5 animate-pulse" />
-                <span className="font-heading font-bold text-sm tracking-wide">
-                  {language === 'es'
-                    ? 'AVISO: CONTEXTO GRÁFICO WEBGL'
-                    : 'NOTICE: WEBGL GRAPHICS CONTEXT'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 font-mono-telemetry leading-relaxed">
-                {language === 'es'
-                  ? 'El navegador liberó la memoria de la tarjeta gráfica temporalmente para proteger el rendimiento del sistema.'
-                  : 'The browser temporarily released graphics memory to protect system performance.'}
-              </p>
-              <button
-                onClick={() => window.location.reload()}
-                className="min-h-[44px] px-4 py-2 bg-[#F57E00] hover:bg-[#ff8f1c] text-black font-heading font-bold text-xs rounded transition-all shadow-lg cursor-pointer"
-              >
-                {language === 'es' ? 'REINICIAR VISOR 3D' : 'RESTART 3D VIEWER'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Pre-Load On-Demand Card (0 .glb bytes downloaded until user requests) */}
-        {!hasRequestedModel && !isLoadingModel && !pendingHeavyConfirm && !uploadedModelName && !webglError && (
-          <div
-            data-canvas-ui="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            className={`absolute inset-0 ${isDesktopTelemetryCollapsed ? 'sm:left-0' : 'sm:left-80'} z-20 flex items-center justify-center p-4 pointer-events-none`}
-          >
-            <div className="pointer-events-auto w-full max-w-sm p-5 bg-[#0e1b24]/95 backdrop-blur-md border border-[#99EEFF]/45 clip-chamfer-45 shadow-[0_0_35px_rgba(9,18,24,0.85)] space-y-3 text-center">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#244156] border border-[#99EEFF]/30 text-[10px] font-mono-telemetry text-[#99EEFF] font-bold">
-                <Box className="w-3.5 h-3.5 text-[#F57E00]" />
-                <span>{t.inspectionBay.preloadZeroBytes}</span>
-              </div>
-              <div className="space-y-1">
-                <h3 className="font-heading font-bold text-white text-base">
-                  {activeModelTitle}
-                </h3>
-                <p className="text-[11px] font-mono-telemetry text-slate-300">
-                  {BLENDER_MODELS_REGISTRY[activeModelId]?.fileName} ·{' '}
-                  <span className="text-[#F57E00] font-bold">
-                    {formatFileSizeMb(BLENDER_MODELS_REGISTRY[activeModelId]?.fileSizeBytes ?? null)}
-                  </span>
-                </p>
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                {t.inspectionBay.preloadHint}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClickSound();
-                  void requestBuiltinModelLoad(activeModelId, isWireframe);
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center justify-center gap-2 transition-colors shadow-[0_0_18px_rgba(153,238,255,0.45)] cursor-pointer"
-              >
-                <Eye className="w-4 h-4 shrink-0" />
-                <span>{t.inspectionBay.preloadLoadBtn}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* > 3 MB Mobile Confirmation Card before fetch() */}
-        {pendingHeavyConfirm && (
-          <div
-            data-canvas-ui="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label={pendingHeavyConfirm.title}
-            className="absolute inset-0 z-30 flex items-center justify-center bg-[#091218]/75 backdrop-blur-sm p-4 pointer-events-auto"
-          >
-            <div className="w-full max-w-sm p-5 bg-[#0e1b24]/98 border-2 border-[#F57E00]/75 clip-chamfer-45 shadow-[0_0_40px_rgba(0,0,0,0.9)] space-y-3.5 text-center">
-              <div className="flex items-center justify-center gap-2 text-[#F57E00] font-mono-telemetry text-xs font-bold">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{pendingHeavyConfirm.title}</span>
-              </div>
-              <p className="text-sm font-heading font-bold text-white leading-snug">
-                {t.inspectionBay.heavyConfirmPrefix}{' '}
-                <span className="text-[#F57E00]">
-                  {formatFileSizeMb(pendingHeavyConfirm.sizeBytes)}
-                </span>
-                . {t.inspectionBay.heavyConfirmSuffix}
-              </p>
-              <p className="text-[11px] font-mono-telemetry text-slate-300 leading-relaxed">
-                {pendingHeavyConfirm.fileName} · {t.inspectionBay.heavyConfirmQuestion}
-              </p>
-              <div className="flex items-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={handleCancelHeavyModel}
-                  className="flex-1 min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2d516b] text-slate-200 border border-[#99EEFF]/35 font-mono-telemetry text-xs font-bold cursor-pointer transition-colors"
-                >
-                  {t.inspectionBay.heavyCancelBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmHeavyModel}
-                  className="flex-1 min-h-[44px] px-3 py-2 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold text-xs cursor-pointer transition-colors shadow-lg"
-                >
-                  {t.inspectionBay.heavyLoadBtn}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Loading Overlay */}
-        {isLoadingModel && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/85 backdrop-blur-sm pointer-events-none p-4 text-center">
-            <Activity className="w-10 h-10 text-[#F57E00] animate-spin mb-3" />
-            <p className="text-sm font-heading font-bold text-white tracking-wide">
-              DECODIFICANDO Y NORMALIZANDO ASSET 3D...
-            </p>
-            <p className="text-xs text-[#99EEFF] font-mono-telemetry mt-1">
-              Invocando DRACOLoader oficial Google CDN &amp; RoomEnvironment
-            </p>
-          </div>
-        )}
-
-        {/* < 640px Collapsed Telemetry Trigger Button (opens slide-up Bottom Sheet) */}
-        {!isStageMode && (
-          <button
-            type="button"
-            data-canvas-ui="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
-              soundEngine.playClickSound();
-              setIsMobileMoreOpen(false);
-              setIsMobileTelemetryOpen(true);
+            onPointerMove={() => {
+              if (isExpanded) wakeExpandedControls();
             }}
-            aria-expanded={isMobileTelemetryOpen}
-            className="sm:hidden absolute top-3 left-3 z-20 min-h-[44px] px-3 py-2 rounded-lg bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/45 text-xs font-mono-telemetry text-white shadow-xl flex items-center gap-2 pointer-events-auto cursor-pointer"
-          >
-            <Cpu className="w-4 h-4 text-[#F57E00] shrink-0" />
-            <span className="font-bold">{perfStats.fps} FPS</span>
-            <StatusChip
-              size="sm"
-              tone={getStatusTone(auditEvaluation.globalVerdict)}
-              label={getStatusLabel(auditEvaluation.globalVerdict)}
-            />
-            <span className="text-[10px] text-[#99EEFF] font-bold">
-              {language === 'es' ? 'TELEMETRÍA' : 'TELEMETRY'}
-            </span>
-          </button>
-        )}
-
-        {/* >= 640px Floating Telemetry Box (expanded by default; collapsible on short viewports) */}
-        {!isStageMode && (
-          <div
-            data-canvas-ui="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="hidden sm:block absolute top-3 sm:top-4 left-3 sm:left-4 z-20 w-72 md:w-80 max-h-[calc(100%-1.5rem)] overflow-y-auto overscroll-contain bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/30 clip-chamfer-45 p-3 sm:p-3.5 text-xs space-y-2.5 shadow-xl pointer-events-auto"
-          >
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#99EEFF]/20">
-              <div className="flex items-center gap-2 min-w-0">
-                <Cpu className="w-4 h-4 text-[#F57E00] shrink-0" />
-                <span className="font-heading font-bold text-white text-[11px] truncate">
-                  {language === 'es' ? 'TELEMETRÍA TÉCNICA' : 'TECHNICAL TELEMETRY'}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-mono-telemetry border whitespace-nowrap ${
-                    perfStats.fps >= 55
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : perfStats.fps >= 30
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                        : 'bg-red-500/20 text-red-300 border-red-500/40'
-                  }`}
-                >
-                  {perfStats.fps} FPS · {perfStats.frameTimeMs.toFixed(1)} ms
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsDesktopTelemetryCollapsed((prev) => !prev)}
-                  aria-expanded={!isDesktopTelemetryCollapsed}
-                  aria-label={
-                    isDesktopTelemetryCollapsed
-                      ? language === 'es'
-                        ? 'Expandir telemetría'
-                        : 'Expand telemetry'
-                      : language === 'es'
-                        ? 'Colapsar telemetría'
-                        : 'Collapse telemetry'
-                  }
-                  className="p-1 rounded bg-[#244156]/80 hover:bg-[#2d516b] text-[#99EEFF] border border-[#99EEFF]/30 cursor-pointer"
-                >
-                  {isDesktopTelemetryCollapsed ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {!isDesktopTelemetryCollapsed && telemetryBodyContent}
-          </div>
-        )}
-
-        {/* Upload Error Alert */}
-        {uploadError && !isStageMode && (
-          <div
-            data-canvas-ui="true"
-            className="absolute top-16 sm:top-4 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:max-w-sm bg-red-950/90 border border-red-500/50 p-3 rounded-lg text-xs text-red-200 flex items-start gap-2 shadow-2xl pointer-events-auto"
-          >
-            <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-            <div className="flex-1 min-w-0">
-              <span className="font-bold block">
-                {language === 'es' ? 'Error de Carga' : 'Upload Error'}
-              </span>
-              <span className="text-[11px] leading-tight break-words">{uploadError}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setUploadError(null)}
-              aria-label={language === 'es' ? 'Cerrar aviso' : 'Close notice'}
-              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center text-red-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* < 640px Bottom Tactical Icon Bar (>= 44px targets + Más sheet trigger) */}
-      {!isStageMode && (
-        <div
-          aria-label={language === 'es' ? 'Herramientas del visor 3D' : '3D Viewer Tools'}
-          className="flex sm:hidden z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] items-center justify-around gap-1 text-[9px] font-mono-telemetry font-bold"
-        >
-          <button
-            type="button"
-            onClick={handleToggleWireframe}
-            className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              isWireframe
-                ? 'bg-[#F57E00] text-black border-[#F57E00]'
-                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
-            }`}
-          >
-            <Layers className="w-4 h-4 shrink-0" />
-            <span className="truncate max-w-full">WIRE</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playClickSound();
-              const next = !autoRotate;
-              setAutoRotate(next);
-              autoRotateRef.current = next;
+            onKeyDownCapture={() => {
+              if (isExpanded) wakeExpandedControls();
             }}
-            className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              autoRotate
-                ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
-                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
-            }`}
-          >
-            <RotateCw
-              className={`w-4 h-4 shrink-0 ${autoRotate ? 'animate-spin' : ''}`}
-              style={autoRotate ? { animationDuration: '4s' } : undefined}
-            />
-            <span className="truncate max-w-full">360°</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleResetCamera}
-            className="min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-[#244156] text-slate-200 border-[#99EEFF]/30 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
-          >
-            <RefreshCw className="w-4 h-4 text-[#99EEFF] shrink-0" />
-            <span className="truncate max-w-full">
-              {language === 'es' ? 'CENTRAR' : 'RESET'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playClickSound();
-              const next = !isMeasureMode;
-              isMeasureModeRef.current = next;
-              setIsMeasureMode(next);
-              if (!next) {
-                pendingPointRef.current = null;
-                setPendingMeasurePoint(null);
+            onFocusCapture={(e) => {
+              if (!isExpanded) return;
+              const target = e.target as HTMLElement | null;
+              const isCanvasSurface = target === mountRef.current;
+              setIsControlFocusedWithin(!isCanvasSurface);
+              if (!isCanvasSurface) {
+                wakeExpandedControls();
               }
             }}
-            className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              isMeasureMode
-                ? 'bg-[#F57E00] text-black border-[#F57E00]'
-                : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
-            }`}
+            onBlurCapture={(e) => {
+              const wrapper = e.currentTarget;
+              const related = e.relatedTarget as HTMLElement | null;
+              if (!related || !wrapper.contains(related) || related === mountRef.current) {
+                setIsControlFocusedWithin(false);
+              }
+            }}
+            className="relative flex-1 min-h-0 flex flex-col w-full h-full overflow-hidden"
           >
-            <Ruler className="w-4 h-4 shrink-0" />
-            <span className="truncate max-w-full">{t.inspectionBay.measureTool}</span>
-          </button>
+            {/* Hidden shared file input for desktop dock + expanded/mobile More drawer */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".glb,.gltf,.obj,.stl,model/gltf-binary,model/gltf+json,application/octet-stream"
+              onChange={onFileInputChange}
+              className="hidden"
+            />
 
-          {pendingMeasurePoint ? (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClickSound();
-                pendingPointRef.current = null;
-                setPendingMeasurePoint(null);
-              }}
-              className="min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-red-950/80 text-red-200 border-red-400/60 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-            >
-              <X className="w-4 h-4 text-red-300 shrink-0" />
-              <span className="truncate max-w-full">
-                {language === 'es' ? 'P1' : 'CNCL'}
-              </span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                if (activeExplodedCount < 2) {
-                  setIsMobileMoreOpen(true);
+            {/* Top Inspection Bay Header (NORMAL & TEATRO) */}
+            {!isExpanded && (
+              <div className="z-20 bg-[#0e1b24]/92 backdrop-blur-md border-b border-[#99EEFF]/25 px-3 sm:px-5 py-2 sm:py-2.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2.5 h-2.5 bg-[#F57E00] clip-tag-chamfer animate-pulse motion-reduce:animate-none shrink-0" />
+                  <span className="font-heading font-bold text-white tracking-wider text-xs sm:text-sm truncate">
+                    VISOR DE INSPECCIÓN // INSPECTION BAY
+                  </span>
+                  <span className="text-slate-600 hidden lg:inline">|</span>
+                  <span className="text-[#99EEFF] font-mono-telemetry hidden lg:inline text-[11px] truncate">
+                    SHOWCASE 3D // VALIDACIÓN PBR &amp; DRACO
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap max-w-full min-w-0">
+                  {/* Collapsible Telemetry Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClickSound();
+                      setIsMorePanelOpen(false);
+                      setIsTelemetryOpen((prev) => !prev);
+                    }}
+                    aria-expanded={isTelemetryOpen}
+                    aria-label={
+                      isTelemetryOpen
+                        ? t.inspectionBay.telemetryToggleHide
+                        : t.inspectionBay.telemetryToggleShow
+                    }
+                    title={
+                      isTelemetryOpen
+                        ? t.inspectionBay.telemetryToggleHide
+                        : t.inspectionBay.telemetryToggleShow
+                    }
+                    className={`viewer-focus-ring min-h-[44px] sm:min-h-[36px] px-2.5 py-1.5 rounded border font-mono-telemetry text-[11px] font-bold flex items-center gap-1.5 transition-colors duration-150 shrink-0 cursor-pointer ${
+                      isTelemetryOpen
+                        ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                        : 'bg-[#162937] hover:bg-[#244156] text-white border-[#99EEFF]/40'
+                    }`}
+                  >
+                    <Cpu className={`w-3.5 h-3.5 shrink-0 ${isTelemetryOpen ? 'text-black' : 'text-[#F57E00]'}`} />
+                    <span>{perfStats.fps} FPS</span>
+                    <StatusChip
+                      size="sm"
+                      tone={getStatusTone(auditEvaluation.globalVerdict)}
+                      label={getStatusLabel(auditEvaluation.globalVerdict)}
+                    />
+                  </button>
+
+                  {/* Client Brief Trigger */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClickSound();
+                      setIsBriefModalOpen(true);
+                    }}
+                    className="viewer-focus-ring min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black border border-[#99EEFF]/45 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
+                    title={t.hud.briefTooltip}
+                  >
+                    <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.inspectionBay.briefBtn}</span>
+                  </button>
+
+                  {/* Prev / Active Prop / Next Model Switcher */}
+                  <div
+                    role="group"
+                    aria-label={t.inspectionBay.modelSwitcherLabel}
+                    className="flex items-center bg-[#162937]/95 border border-[#99EEFF]/40 rounded overflow-hidden min-w-0 max-w-full shadow-sm"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleStepModel(-1)}
+                      aria-label={t.inspectionBay.prevModelTooltip}
+                      title={t.inspectionBay.prevModelTooltip}
+                      className="viewer-focus-ring min-h-[44px] min-w-[40px] sm:min-h-[36px] sm:min-w-[34px] px-1.5 flex items-center justify-center text-[#99EEFF] hover:bg-[#244156] hover:text-white border-r border-[#99EEFF]/25 transition-colors duration-150 cursor-pointer shrink-0"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <div className="px-2.5 py-1 flex items-center gap-1.5 min-w-0 max-w-[140px] sm:max-w-[210px]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] animate-pulse motion-reduce:animate-none shrink-0" />
+                      <span className="font-heading font-bold text-white text-[11px] sm:text-xs truncate">
+                        {activeModelTitle}
+                      </span>
+                      {isExplodeReadyBuiltin && (
+                        <span className="hidden md:inline px-1 py-0.2 bg-[#F57E00]/20 border border-[#F57E00]/50 text-[#F57E00] text-[9px] font-mono-telemetry rounded font-bold shrink-0">
+                          EXPLODE
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleStepModel(1)}
+                      aria-label={t.inspectionBay.nextModelTooltip}
+                      title={t.inspectionBay.nextModelTooltip}
+                      className="viewer-focus-ring min-h-[44px] min-w-[40px] sm:min-h-[36px] sm:min-w-[34px] px-1.5 flex items-center justify-center text-[#99EEFF] hover:bg-[#244156] hover:text-white border-l border-[#99EEFF]/25 transition-colors duration-150 cursor-pointer shrink-0"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* < 640px Quick Horizontal Scrollable Model Selector (NORMAL only) */}
+            {!isExpanded && (
+              <div
+                aria-label={
+                  language === 'es' ? 'Selector rápido de modelos 3D' : 'Quick 3D model selector'
+                }
+                className="sm:hidden z-20 w-full bg-[#0b1720]/95 border-b border-[#99EEFF]/20 px-3 py-1.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x shrink-0"
+              >
+                {inspectableModels.map((meta) => {
+                  const isSelected = !uploadedModelName && activeModelId === meta.id;
+                  return (
+                    <button
+                      key={meta.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClickSound();
+                        handleModelSelect(meta.id);
+                      }}
+                      className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold whitespace-nowrap shrink-0 border transition-colors duration-150 cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_10px_rgba(245,126,0,0.45)]'
+                          : 'bg-[#162937] text-slate-200 border-[#99EEFF]/30 active:border-[#99EEFF]'
+                      }`}
+                    >
+                      {meta.title}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Main 3D Canvas Viewport */}
+            <div
+              ref={mountRef}
+              tabIndex={0}
+              aria-label={
+                language === 'es'
+                  ? 'Visor 3D interactivo. Doble toque o doble clic para expandir.'
+                  : 'Interactive 3D viewport. Double-tap or double-click to expand.'
+              }
+              onFocus={() => setIsCanvasFocused(true)}
+              onBlur={() => setIsCanvasFocused(false)}
+              onPointerDown={(e) => {
+                const targetEl = e.target as HTMLElement | null;
+                if (targetEl && targetEl.closest('[data-canvas-ui="true"]')) {
                   return;
                 }
-                handleToggleExplodedView();
-              }}
-              aria-disabled={activeExplodedCount < 2}
-              className={`min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                activeExplodedCount < 2
-                  ? 'bg-[#244156]/45 text-slate-500 border-slate-600/40'
-                  : isExplodedView
-                    ? 'bg-[#F57E00] text-black border-[#F57E00]'
-                    : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
-              }`}
-            >
-              <Split className="w-4 h-4 shrink-0" />
-              <span className="truncate max-w-full">
-                {language === 'es' ? 'DESPIECE' : 'EXPLD'}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playClickSound();
-              setIsMobileTelemetryOpen(false);
-              setIsMobileMoreOpen(true);
-            }}
-            aria-expanded={isMobileMoreOpen}
-            className={`relative min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              isMobileMoreOpen
-                ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
-                : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/45'
-            }`}
-          >
-            <Sliders className="w-4 h-4 shrink-0" />
-            <span className="truncate max-w-full">
-              {language === 'es' ? 'MÁS' : 'MORE'}
-            </span>
-            {(isExplodedView || visibleMeasurements.length > 0) && (
-              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#F57E00]" />
-            )}
-          </button>
-        </div>
-      )}
-
-      {/* >= 640px Bottom Inspection Bay Tactical Dock */}
-      {!isStageMode && (
-        <div className="hidden sm:flex z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-4 sm:px-6 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-            {/* Wireframe toggle with Tangerine styling */}
-            <button
-              onClick={handleToggleWireframe}
-              className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
-                isWireframe
-                  ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
-                  : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>WIREFRAME [{isWireframe ? 'ON' : 'OFF'}]</span>
-            </button>
-
-            {/* Rotación 360° Option Toggle */}
-            <button
-              onClick={() => {
-                soundEngine.playClickSound();
-                const next = !autoRotate;
-                setAutoRotate(next);
-                autoRotateRef.current = next;
-              }}
-              className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
-                autoRotate
-                  ? 'bg-[#99EEFF] text-black border-[#99EEFF] shadow-[0_0_12px_rgba(153,238,255,0.5)]'
-                  : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF] hover:text-white'
-              }`}
-              title={
-                language === 'es'
-                  ? 'Activar o pausar animación de rotación en 360 grados'
-                  : 'Toggle 360° turntable asset rotation animation'
-              }
-            >
-              <RotateCw
-                className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`}
-                style={autoRotate ? { animationDuration: '4s' } : undefined}
-              />
-              <span>
-                {language === 'es' ? 'ROTACIÓN 360°' : '360° ROTATION'} [{autoRotate ? 'ON' : 'OFF'}]
-              </span>
-            </button>
-
-            {/* Reset Camera */}
-            <button
-              onClick={handleResetCamera}
-              className="min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2e526d] text-slate-200 border border-[#99EEFF]/30 flex items-center gap-1.5 font-mono-telemetry transition-colors cursor-pointer"
-              title={language === 'es' ? 'Centrar perspectiva' : 'Reset perspective'}
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-[#99EEFF]" />
-              <span>{language === 'es' ? 'CENTRAR' : 'RESET'}</span>
-            </button>
-
-            {/* MEDIR Toggle Button */}
-            <button
-              onClick={() => {
-                soundEngine.playClickSound();
-                const next = !isMeasureMode;
-                isMeasureModeRef.current = next;
-                setIsMeasureMode(next);
-                if (!next) {
-                  pendingPointRef.current = null;
-                  setPendingMeasurePoint(null);
+                if (isExpanded) {
+                  wakeExpandedControls();
                 }
+                focusCanvas();
               }}
-              className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all cursor-pointer ${
-                isMeasureMode
-                  ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
-                  : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-              }`}
-              title={
-                language === 'es'
-                  ? 'Medir distancias reales sobre el modelo 3D (Esc cancela)'
-                  : 'Measure real distances on the 3D model (Esc cancels)'
-              }
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) handleLoadFile(file);
+              }}
+              className={`relative flex-1 w-full h-full select-none outline-none ${
+                isExpanded || isTheaterMode
+                  ? 'min-h-0'
+                  : 'min-h-[48vh] min-h-[48dvh] sm:min-h-[260px] lg:min-h-[460px]'
+              } ${isTouchLocked ? 'touch-none overscroll-none' : 'touch-pan-y'} ${
+                isCanvasFocused && !isExpanded ? 'ring-2 ring-inset ring-[#99EEFF]/45' : ''
+              } ${isMeasureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
             >
-              <Ruler className="w-3.5 h-3.5" />
-              <span>
-                {t.inspectionBay.measureTool} [{isMeasureMode ? 'ON' : 'OFF'}]
-              </span>
-            </button>
-
-            {/* Touch equivalent for cancelling pending P1 */}
-            {pendingMeasurePoint && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClickSound();
-                  pendingPointRef.current = null;
-                  setPendingMeasurePoint(null);
-                }}
-                className="min-h-[44px] px-3 py-2 rounded bg-amber-950/80 hover:bg-amber-900/80 text-amber-200 border border-[#F57E00]/60 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5 text-[#F57E00]" />
-                <span>{language === 'es' ? 'CANCELAR P1 [ESC]' : 'CANCEL P1 [ESC]'}</span>
-              </button>
-            )}
-
-            {/* Clear Measurements Button */}
-            {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
-              <button
-                onClick={() => {
-                  soundEngine.playClickSound();
-                  pendingPointRef.current = null;
-                  setPendingMeasurePoint(null);
-                  clearMeasurements(activeModelKey);
-                }}
-                className="min-h-[44px] px-3 py-2 rounded bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-400/50 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors cursor-pointer"
-                title={
-                  language === 'es'
-                    ? 'Borrar todas las mediciones del modelo actual'
-                    : 'Clear all measurements for current model'
-                }
-              >
-                <Trash2 className="w-3.5 h-3.5 text-red-400" />
-                <span>
-                  {t.inspectionBay.measureClear}
-                  {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
-                </span>
-              </button>
-            )}
-
-            {/* Exposure slider */}
-            <div className="min-h-[44px] flex items-center gap-2 text-slate-300 font-mono-telemetry text-[11px] bg-[#244156]/60 px-2.5 py-1.5 rounded border border-[#99EEFF]/20">
-              <Sun className="w-3.5 h-3.5 text-[#F57E00]" />
-              <span>EXP:</span>
-              <input
-                type="range"
-                min="0.6"
-                max="2.2"
-                step="0.1"
-                value={exposure}
-                onChange={(e) => {
-                  const val = parseFloat(e.target.value);
-                  setExposure(val);
-                  if (sceneRefs.current.renderer) {
-                    sceneRefs.current.renderer.toneMappingExposure = val;
-                  }
-                }}
-                className="w-16 touch-none accent-[#F57E00]"
-              />
-            </div>
-
-            {/* Exploded View Toggle Button */}
-            <span
-              className="inline-flex"
-              title={
-                activeExplodedCount < 2
-                  ? 'Modelo de una sola malla; sin piezas separables'
-                  : language === 'es'
-                    ? 'Alternar vista explosionada de componentes'
-                    : 'Toggle exploded view'
-              }
-            >
-              <button
-                onClick={handleToggleExplodedView}
-                disabled={activeExplodedCount < 2}
-                className={`min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all ${
-                  activeExplodedCount < 2
-                    ? 'bg-[#244156]/40 text-slate-500 border-slate-600/40 cursor-not-allowed opacity-60'
-                    : isExplodedView
-                      ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.6)] cursor-pointer'
-                      : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF] cursor-pointer'
-                }`}
-              >
-                <Split className="w-3.5 h-3.5" />
-                <span>
-                  {language === 'es' ? 'VISTA EXPLOSIONADA' : 'EXPLODED VIEW'}
-                  {activeExplodedCount > 0 ? ` [${activeExplodedCount}]` : ''}
-                </span>
-              </button>
-            </span>
-
-            {/* Sub-bar for Exploded View Slider and Controls */}
-            {isExplodedView && (
-              <div className="min-h-[44px] flex items-center gap-2 bg-[#162937]/95 px-3 py-1.5 rounded border border-[#F57E00]/40 flex-wrap animate-fadeIn">
-                <span className="font-mono-telemetry text-[11px] text-[#F57E00] font-bold min-w-[34px]">
-                  {Math.round(explodeFactor * 100)}%
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  value={explodeFactor}
-                  onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
-                  className="w-20 sm:w-28 touch-none accent-[#F57E00] cursor-pointer"
-                  title={
-                    language === 'es'
-                      ? 'Ajustar distancia de despiece'
-                      : 'Adjust explosion distance'
-                  }
-                />
-
-                {/* Auto cycle button */}
-                <button
-                  onClick={handleToggleAutoExplode}
-                  className={`min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all cursor-pointer ${
-                    autoExplode
-                      ? 'bg-[#99EEFF] text-black font-bold border-[#99EEFF]'
-                      : 'bg-[#244156] text-slate-300 border-[#99EEFF]/20 hover:border-[#99EEFF]'
-                  }`}
-                  title={language === 'es' ? 'Ciclo continuo de ensamblaje' : 'Auto cycle assembly'}
-                >
-                  {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  <span>AUTO</span>
-                </button>
-
-                {/* CAD guide lines toggle */}
-                <button
-                  onClick={() => setShowGuideLines(!showGuideLines)}
-                  className={`min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border transition-all cursor-pointer ${
-                    showGuideLines
-                      ? 'bg-[#244156] text-[#99EEFF] font-bold border-[#99EEFF]/50'
-                      : 'bg-[#244156]/50 text-slate-400 border-transparent'
-                  }`}
-                  title={language === 'es' ? 'Líneas vectoriales de anclaje CAD' : 'CAD guide lines'}
-                >
-                  CAD
-                </button>
-
-                {/* Layer mode switch for Apartment / Phone */}
-                {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
-                  <button
-                    onClick={() => {
-                      if (activeModelId === 'FUSION_CORE') {
-                        handleToggleApartmentDecomposed(!isDecomposedStructure);
+              {/* Projected HTML Measurement Labels (Updated via DOM refs, zero setState per frame) */}
+              <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+                {visibleMeasurements.map((m) => (
+                  <div
+                    key={m.id}
+                    ref={(el) => {
+                      if (el) {
+                        measureLabelRefs.current.set(m.id, el);
                       } else {
-                        handleTogglePhoneDecomposed(!isDecomposedStructure);
+                        measureLabelRefs.current.delete(m.id);
                       }
                     }}
-                    className={`min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all cursor-pointer ${
-                      isDecomposedStructure
-                        ? 'bg-gradient-to-r from-[#F57E00] to-[#e66c00] text-black font-bold border-[#F57E00]'
-                        : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-                    }`}
-                    title={
-                      language === 'es'
-                        ? 'Alternar entre GLB original y despiece multicapa'
-                        : 'Toggle multi-layer decomposed structure'
-                    }
+                    style={{ display: 'none', left: 0, top: 0 }}
+                    className="absolute items-center gap-1.5 px-2 py-0.5 rounded bg-[#0e1b24]/92 border border-[#99EEFF]/80 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold shadow-[0_0_12px_rgba(14,27,36,0.9)] whitespace-nowrap"
                   >
-                    <Boxes className="w-3 h-3" />
-                    <span>
-                      {isDecomposedStructure
-                        ? language === 'es'
-                          ? 'MODO CAPAS'
-                          : 'LAYERS MODE'
-                        : language === 'es'
-                          ? 'GLB ORIGINAL'
-                          : 'ORIGINAL GLB'}
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] shrink-0" />
+                    <span>{formatDistanceMeters(m.distanceMeters)}</span>
+                  </div>
+                ))}
+                {pendingMeasurePoint && (
+                  <div
+                    ref={pendingLabelRef}
+                    style={{ display: 'none', left: 0, top: 0 }}
+                    className="absolute items-center gap-1 px-2 py-0.5 rounded bg-[#F57E00] text-black font-mono-telemetry text-[10px] font-bold shadow-lg whitespace-nowrap"
+                  >
+                    <span>P1</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Touch Focus Lock / Scroll Unlock Pill (NORMAL & TEATRO only) */}
+              {!isExpanded &&
+                isCoarsePointer &&
+                (hasRequestedModel || Boolean(uploadedModelName)) &&
+                !pendingHeavyConfirm && (
+                  <div
+                    data-canvas-ui="true"
+                    className="absolute bottom-3 left-3 right-16 sm:right-auto z-20 flex justify-start pointer-events-none"
+                  >
+                    {isCanvasFocused ? (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          blurCanvas();
+                        }}
+                        className="viewer-focus-ring pointer-events-auto min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/60 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 cursor-pointer"
+                      >
+                        <Unlock className="w-3.5 h-3.5 text-[#F57E00]" />
+                        <span>
+                          {language === 'es' ? 'DESBLOQUEAR SCROLL' : 'UNLOCK SCROLL'}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          focusCanvas();
+                        }}
+                        className="viewer-focus-ring pointer-events-auto min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/85 backdrop-blur-md border border-[#99EEFF]/35 text-slate-200 font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-[#99EEFF]" />
+                        <span>
+                          {language === 'es' ? 'ACTIVAR ÓRBITA 3D' : 'LOCK 3D ORBIT'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+              {/* Bottom-Right Mode Controls in NORMAL / TEATRO: [TEATRO (desktop-only)] + [EXPANDIR] */}
+              {!isExpanded && (
+                <div
+                  data-canvas-ui="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute bottom-3 right-3 z-20 flex items-center gap-2 pointer-events-auto"
+                >
+                  {onToggleTheaterMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClickSound();
+                        onToggleTheaterMode();
+                      }}
+                      aria-pressed={isTheaterMode}
+                      aria-label={
+                        isTheaterMode
+                          ? t.inspectionBay.theaterExitTooltip
+                          : t.inspectionBay.theaterEnterTooltip
+                      }
+                      title={
+                        isTheaterMode
+                          ? t.inspectionBay.theaterExitTooltip
+                          : t.inspectionBay.theaterEnterTooltip
+                      }
+                      className={`viewer-focus-ring hidden lg:inline-flex min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg border font-mono-telemetry text-[11px] font-bold items-center justify-center gap-1.5 shadow-xl backdrop-blur-md transition-colors duration-150 cursor-pointer ${
+                        isTheaterMode
+                          ? 'bg-[#F57E00] text-black border-[#F57E00] hover:bg-[#ff9424]'
+                          : 'bg-[#0e1b24]/92 text-[#99EEFF] border-[#99EEFF]/45 hover:bg-[#162937] hover:border-[#99EEFF]'
+                      }`}
+                    >
+                      <RectangleHorizontal className="w-4 h-4 shrink-0" />
+                      <span>
+                        {isTheaterMode
+                          ? t.inspectionBay.theaterExitBtn
+                          : t.inspectionBay.theaterBtn}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClickSound();
+                      toggleExpand();
+                    }}
+                    aria-pressed={false}
+                    aria-label={t.inspectionBay.expandTooltip}
+                    title={t.inspectionBay.expandTooltip}
+                    className="viewer-focus-ring min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg border font-mono-telemetry text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-xl backdrop-blur-md transition-colors duration-150 cursor-pointer bg-[#0e1b24]/92 text-[#99EEFF] border-[#99EEFF]/45 hover:bg-[#162937] hover:border-[#99EEFF]"
+                  >
+                    <Maximize2 className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">{t.inspectionBay.expandBtn}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* YouTube-Style Auto-Hide Expanded HUD (Top Strip + Compact Bottom Toolbar) */}
+              {isExpanded && (
+                <ExpandedHudChrome
+                  visible={showExpandedChrome}
+                  activeModelTitle={activeModelTitle}
+                  fps={perfStats.fps}
+                  isTelemetryOpen={isTelemetryOpen}
+                  onToggleTelemetry={() => {
+                    soundEngine.playClickSound();
+                    setIsExpandedQualityOpen(false);
+                    setIsMorePanelOpen(false);
+                    setIsTelemetryOpen((prev) => !prev);
+                  }}
+                  isMuted={isMuted}
+                  onToggleMute={onToggleMute}
+                  qualityMode={qualityMode}
+                  qualityTier={qualityTier}
+                  isQualityOpen={isExpandedQualityOpen}
+                  onToggleQualityMenu={() => {
+                    soundEngine.playClickSound();
+                    setIsMorePanelOpen(false);
+                    setIsExpandedQualityOpen((prev) => !prev);
+                  }}
+                  onSelectAutoQuality={() => {
+                    soundEngine.playClickSound();
+                    enableAutoMode();
+                    setIsExpandedQualityOpen(false);
+                  }}
+                  onSelectManualQuality={(opt) => {
+                    soundEngine.playClickSound();
+                    selectManualTier(opt);
+                    setIsExpandedQualityOpen(false);
+                  }}
+                  onOpenBrief={() => {
+                    soundEngine.playClickSound();
+                    setIsBriefModalOpen(true);
+                  }}
+                  onStepModel={handleStepModel}
+                  isWireframe={isWireframe}
+                  onToggleWireframe={handleToggleWireframe}
+                  activeExplodedCount={activeExplodedCount}
+                  isExplodedView={isExplodedView}
+                  onToggleExplodedView={() => {
+                    if (activeExplodedCount < 2) {
+                      setIsMorePanelOpen(true);
+                      return;
+                    }
+                    handleToggleExplodedView();
+                  }}
+                  explodeFactor={explodeFactor}
+                  onExplodeFactorChange={handleExplodeSliderChange}
+                  autoExplode={autoExplode}
+                  onToggleAutoExplode={handleToggleAutoExplode}
+                  showGuideLines={showGuideLines}
+                  onToggleGuideLines={() => setShowGuideLines(!showGuideLines)}
+                  activeModelId={activeModelId}
+                  isDecomposedStructure={isDecomposedStructure}
+                  onToggleDecomposedStructure={() => {
+                    if (activeModelId === 'FUSION_CORE') {
+                      handleToggleApartmentDecomposed(!isDecomposedStructure);
+                    } else {
+                      handleTogglePhoneDecomposed(!isDecomposedStructure);
+                    }
+                  }}
+                  isMeasureMode={isMeasureMode}
+                  onToggleMeasureMode={() => {
+                    soundEngine.playClickSound();
+                    const next = !isMeasureMode;
+                    isMeasureModeRef.current = next;
+                    setIsMeasureMode(next);
+                    if (!next) {
+                      pendingPointRef.current = null;
+                      setPendingMeasurePoint(null);
+                    }
+                  }}
+                  isMoreOpen={isMorePanelOpen}
+                  onToggleMore={() => {
+                    soundEngine.playClickSound();
+                    setIsTelemetryOpen(false);
+                    setIsExpandedQualityOpen(false);
+                    setIsMorePanelOpen((prev) => !prev);
+                  }}
+                  hasMoreBadge={autoRotate || visibleMeasurements.length > 0}
+                  onCollapse={() => {
+                    soundEngine.playClickSound();
+                    toggleExpand();
+                  }}
+                  onPointerInsideChange={setIsPointerInsideControls}
+                  showRotateHint={
+                    isExpanded &&
+                    isPortraitViewport &&
+                    (isCoarsePointer || isCompactViewport) &&
+                    !isRotateHintDismissed &&
+                    !isMeasureMode &&
+                    !isTelemetryOpen &&
+                    !isMorePanelOpen &&
+                    !isExpandedQualityOpen &&
+                    !isBriefModalOpen &&
+                    !activeReport &&
+                    !pendingHeavyConfirm
+                  }
+                  onDismissRotateHint={handleDismissRotateHint}
+                />
+              )}
+
+              {/* Active Measure Tool Tactical Hint */}
+              {isMeasureMode && (
+                <div
+                  data-canvas-ui="true"
+                  className={`absolute left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md z-20 px-3 py-1.5 rounded bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/60 text-[11px] font-mono-telemetry text-slate-200 flex items-center justify-between gap-2 shadow-lg pointer-events-auto ${
+                    isContextRecovering || lowDowngradeNoticeVisible
+                      ? isExpanded
+                        ? 'top-[max(7.25rem,calc(env(safe-area-inset-top)+7rem))]'
+                        : 'top-14'
+                      : isExpanded
+                        ? 'top-[max(4rem,calc(env(safe-area-inset-top)+3.75rem))]'
+                        : 'top-3'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Ruler className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
+                    <span className="truncate">
+                      {pendingMeasurePoint
+                        ? t.inspectionBay.measureHintP2
+                        : t.inspectionBay.measureHintP1}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      soundEngine.playClickSound();
+                      if (pendingPointRef.current) {
+                        pendingPointRef.current = null;
+                        setPendingMeasurePoint(null);
+                      } else {
+                        isMeasureModeRef.current = false;
+                        setIsMeasureMode(false);
+                      }
+                    }}
+                    className="viewer-focus-ring min-h-[36px] sm:min-h-0 px-2 py-1 rounded bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/40 text-[10px] font-bold shrink-0 transition-colors duration-150 cursor-pointer"
+                  >
+                    {pendingMeasurePoint
+                      ? language === 'es'
+                        ? 'Cancelar P1'
+                        : 'Cancel P1'
+                      : language === 'es'
+                        ? 'Salir'
+                        : 'Exit'}
+                  </button>
+                </div>
+              )}
+
+              {/* Drag & Drop Overlay */}
+              {isDragging && (
+                <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/90 backdrop-blur-md border-2 border-dashed border-[#F57E00] pointer-events-none p-4 text-center">
+                  <Upload className="w-12 h-12 text-[#F57E00] animate-bounce motion-reduce:animate-none mb-3" />
+                  <p className="text-base font-heading font-bold text-white">
+                    SOLTAR ASSET 3D PARA INSPECCIÓN
+                  </p>
+                  <p className="text-xs text-[#99EEFF] font-mono-telemetry mt-1">
+                    Decodificación DRACO v1.5.6 vía Google CDN · PBR RoomEnvironment
+                  </p>
+                </div>
+              )}
+
+              {/* Discrete Top Pill: WebGL Context Recovery / Auto-LOW Profile Stability Notice */}
+              {(isContextRecovering || lowDowngradeNoticeVisible) && (
+                <div
+                  data-canvas-ui="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className={`absolute left-1/2 -translate-x-1/2 z-30 w-max max-w-[calc(100%-1.5rem)] pointer-events-auto ${
+                    isExpanded
+                      ? 'top-[max(4rem,calc(env(safe-area-inset-top)+3.75rem))]'
+                      : 'top-3'
+                  }`}
+                >
+                  {isContextRecovering ? (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="viewer-motion flex flex-wrap items-center justify-center gap-2 px-3 py-1.5 rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/65 text-slate-100 text-[11px] font-mono-telemetry shadow-lg"
+                    >
+                      <Activity className="w-3.5 h-3.5 text-[#F57E00] animate-pulse motion-reduce:animate-none shrink-0" />
+                      <span className="font-bold text-[#F57E00]">
+                        {t.inspectionBay.contextRecovering}
+                      </span>
+                      {isContextSlowRecovery && (
+                        <button
+                          type="button"
+                          onClick={() => window.location.reload()}
+                          className="viewer-focus-ring min-h-[36px] px-2.5 py-1 rounded-full bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold text-[10px] transition-colors duration-150 cursor-pointer shrink-0"
+                        >
+                          {t.inspectionBay.contextRestartBtn}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="viewer-motion flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/50 text-slate-100 text-[11px] font-mono-telemetry shadow-lg"
+                    >
+                      <AlertCircle className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
+                      <div className="min-w-0 leading-tight">
+                        <span className="font-bold text-[#99EEFF]">
+                          {t.inspectionBay.contextLowDowngradeTitle}
+                        </span>
+                        <span className="hidden sm:inline text-slate-300">
+                          {' '}
+                          · {t.inspectionBay.contextLowDowngradeDesc}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          dismissLowDowngradeNotice();
+                        }}
+                        aria-label={t.inspectionBay.dismissNoticeLabel}
+                        title={t.inspectionBay.dismissNoticeLabel}
+                        className="viewer-focus-ring min-h-[36px] min-w-[36px] -mr-1 rounded-full hover:bg-[#244156] text-slate-300 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Hard WebGL Initialization Failure Fallback */}
+              {webglError && (
+                <div
+                  data-canvas-ui="true"
+                  className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#162937]/95 p-6 text-center"
+                >
+                  <div className="p-5 bg-[#244156]/90 border border-[#F57E00]/60 rounded-xl max-w-md space-y-3 shadow-2xl">
+                    <div className="flex items-center justify-center gap-2 text-[#F57E00]">
+                      <Activity className="w-5 h-5 animate-pulse motion-reduce:animate-none" />
+                      <span className="font-heading font-bold text-sm tracking-wide">
+                        {language === 'es'
+                          ? 'AVISO: CONTEXTO GRÁFICO WEBGL'
+                          : 'NOTICE: WEBGL GRAPHICS CONTEXT'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 font-mono-telemetry leading-relaxed">
+                      {language === 'es'
+                        ? 'No se pudo inicializar el acelerador gráfico WebGL en este dispositivo.'
+                        : 'Could not initialize WebGL hardware graphics on this device.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="viewer-focus-ring min-h-[44px] px-4 py-2 bg-[#F57E00] hover:bg-[#ff8f1c] text-black font-heading font-bold text-xs rounded transition-all duration-150 shadow-lg cursor-pointer"
+                    >
+                      {language === 'es' ? 'REINICIAR VISOR 3D' : 'RESTART 3D VIEWER'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Pre-Load On-Demand Card (0 .glb bytes downloaded until user requests) */}
+              {!hasRequestedModel &&
+                !isLoadingModel &&
+                !pendingHeavyConfirm &&
+                !uploadedModelName &&
+                !webglError && (
+                  <div
+                    data-canvas-ui="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute inset-0 z-20 flex items-center justify-center p-4 pointer-events-none"
+                  >
+                    <div className="pointer-events-auto w-full max-w-sm p-5 bg-[#0e1b24]/95 backdrop-blur-md border border-[#99EEFF]/45 clip-chamfer-45 shadow-[0_0_35px_rgba(9,18,24,0.85)] space-y-3 text-center">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#244156] border border-[#99EEFF]/30 text-[10px] font-mono-telemetry text-[#99EEFF] font-bold">
+                        <Box className="w-3.5 h-3.5 text-[#F57E00]" />
+                        <span>{t.inspectionBay.preloadZeroBytes}</span>
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="font-heading font-bold text-white text-base">
+                          {activeModelTitle}
+                        </h3>
+                        <p className="text-[11px] font-mono-telemetry text-slate-300">
+                          {BLENDER_MODELS_REGISTRY[activeModelId]?.fileName} ·{' '}
+                          <span className="text-[#F57E00] font-bold">
+                            {formatFileSizeMb(
+                              BLENDER_MODELS_REGISTRY[activeModelId]?.fileSizeBytes ?? null
+                            )}
+                          </span>
+                        </p>
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed font-sans">
+                        {t.inspectionBay.preloadHint}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          void requestBuiltinModelLoad(activeModelId, isWireframe);
+                        }}
+                        className="viewer-focus-ring w-full min-h-[44px] px-4 py-2.5 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center justify-center gap-2 transition-colors duration-150 shadow-[0_0_18px_rgba(153,238,255,0.45)] cursor-pointer"
+                      >
+                        <Eye className="w-4 h-4 shrink-0" />
+                        <span>{t.inspectionBay.preloadLoadBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+              {/* > 3 MB Mobile Confirmation Card before fetch() */}
+              {pendingHeavyConfirm && (
+                <div
+                  data-canvas-ui="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={pendingHeavyConfirm.title}
+                  className="absolute inset-0 z-30 flex items-center justify-center bg-[#091218]/75 backdrop-blur-sm p-4 pointer-events-auto"
+                >
+                  <div className="w-full max-w-sm p-5 bg-[#0e1b24]/98 border-2 border-[#F57E00]/75 clip-chamfer-45 shadow-[0_0_40px_rgba(0,0,0,0.9)] space-y-3.5 text-center">
+                    <div className="flex items-center justify-center gap-2 text-[#F57E00] font-mono-telemetry text-xs font-bold">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{pendingHeavyConfirm.title}</span>
+                    </div>
+                    <p className="text-sm font-heading font-bold text-white leading-snug">
+                      {t.inspectionBay.heavyConfirmPrefix}{' '}
+                      <span className="text-[#F57E00]">
+                        {formatFileSizeMb(pendingHeavyConfirm.sizeBytes)}
+                      </span>
+                      . {t.inspectionBay.heavyConfirmSuffix}
+                    </p>
+                    <p className="text-[11px] font-mono-telemetry text-slate-300 leading-relaxed">
+                      {pendingHeavyConfirm.fileName} · {t.inspectionBay.heavyConfirmQuestion}
+                    </p>
+                    <div className="flex items-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleCancelHeavyModel}
+                        className="viewer-focus-ring flex-1 min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2d516b] text-slate-200 border border-[#99EEFF]/35 font-mono-telemetry text-xs font-bold cursor-pointer transition-colors duration-150"
+                      >
+                        {t.inspectionBay.heavyCancelBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmHeavyModel}
+                        className="viewer-focus-ring flex-1 min-h-[44px] px-3 py-2 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold text-xs cursor-pointer transition-colors duration-150 shadow-lg"
+                      >
+                        {t.inspectionBay.heavyLoadBtn}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Loading Overlay */}
+              {isLoadingModel && (
+                <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#162937]/85 backdrop-blur-sm pointer-events-none p-4 text-center">
+                  <Activity className="w-10 h-10 text-[#F57E00] animate-spin motion-reduce:animate-none mb-3" />
+                  <p className="text-sm font-heading font-bold text-white tracking-wide">
+                    DECODIFICANDO Y NORMALIZANDO ASSET 3D...
+                  </p>
+                  <p className="text-xs text-[#99EEFF] font-mono-telemetry mt-1">
+                    Invocando DRACOLoader oficial Google CDN &amp; RoomEnvironment
+                  </p>
+                </div>
+              )}
+
+              {/* Upload Error Alert */}
+              {uploadError && (
+                <div
+                  data-canvas-ui="true"
+                  className={`absolute left-3 right-3 sm:left-4 sm:right-auto z-30 sm:max-w-sm bg-red-950/90 border border-red-500/50 p-3 rounded-lg text-xs text-red-200 flex items-start gap-2 shadow-2xl pointer-events-auto ${
+                    isExpanded
+                      ? 'top-[max(4rem,calc(env(safe-area-inset-top)+3.75rem))]'
+                      : 'top-3'
+                  }`}
+                >
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <span className="font-bold block">
+                      {language === 'es' ? 'Error de Carga' : 'Upload Error'}
+                    </span>
+                    <span className="text-[11px] leading-tight break-words">{uploadError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUploadError(null)}
+                    aria-label={language === 'es' ? 'Cerrar aviso' : 'Close notice'}
+                    className="viewer-focus-ring min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] flex items-center justify-center text-red-400 hover:text-white transition-colors duration-150 cursor-pointer"
+                  >
+                    <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* < 640px Bottom Tactical Icon Bar (NORMAL only) */}
+            {!isExpanded && (
+              <div
+                aria-label={language === 'es' ? 'Herramientas del visor 3D' : '3D Viewer Tools'}
+                className="flex sm:hidden z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] items-center justify-around gap-1 text-[9px] font-mono-telemetry font-bold"
+              >
+                <button
+                  type="button"
+                  onClick={handleToggleWireframe}
+                  aria-pressed={isWireframe}
+                  className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                    isWireframe
+                      ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                      : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span className="truncate max-w-full">WIRE</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    const next = !autoRotate;
+                    setAutoRotate(next);
+                    autoRotateRef.current = next;
+                  }}
+                  aria-pressed={autoRotate}
+                  className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                    autoRotate
+                      ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                      : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
+                  }`}
+                >
+                  <RotateCw
+                    className={`w-4 h-4 shrink-0 ${autoRotate ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                    style={autoRotate ? { animationDuration: '4s' } : undefined}
+                  />
+                  <span className="truncate max-w-full">360°</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetCamera}
+                  className="viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-[#244156] text-slate-200 border-[#99EEFF]/30 flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4 text-[#99EEFF] shrink-0" />
+                  <span className="truncate max-w-full">
+                    {language === 'es' ? 'CENTRAR' : 'RESET'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    const next = !isMeasureMode;
+                    isMeasureModeRef.current = next;
+                    setIsMeasureMode(next);
+                    if (!next) {
+                      pendingPointRef.current = null;
+                      setPendingMeasurePoint(null);
+                    }
+                  }}
+                  aria-pressed={isMeasureMode}
+                  className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                    isMeasureMode
+                      ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                      : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
+                  }`}
+                >
+                  <Ruler className="w-4 h-4 shrink-0" />
+                  <span className="truncate max-w-full">{t.inspectionBay.measureTool}</span>
+                </button>
+
+                {pendingMeasurePoint ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClickSound();
+                      pendingPointRef.current = null;
+                      setPendingMeasurePoint(null);
+                    }}
+                    className="viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-red-950/80 text-red-200 border-red-400/60 flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer"
+                  >
+                    <X className="w-4 h-4 text-red-300 shrink-0" />
+                    <span className="truncate max-w-full">
+                      {language === 'es' ? 'P1' : 'CNCL'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeExplodedCount < 2) {
+                        setIsMorePanelOpen(true);
+                        return;
+                      }
+                      handleToggleExplodedView();
+                    }}
+                    aria-disabled={activeExplodedCount < 2}
+                    aria-pressed={isExplodedView}
+                    className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                      activeExplodedCount < 2
+                        ? 'bg-[#244156]/45 text-slate-500 border-slate-600/40'
+                        : isExplodedView
+                          ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                          : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
+                    }`}
+                  >
+                    <Split className="w-4 h-4 shrink-0" />
+                    <span className="truncate max-w-full">
+                      {language === 'es' ? 'DESPIECE' : 'EXPLD'}
                     </span>
                   </button>
                 )}
-              </div>
-            )}
-          </div>
 
-          {/* Right Action Buttons */}
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="min-h-[44px] flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-[#244156] to-[#1b3447] hover:from-[#1b3447] hover:to-[#2e5675] text-[#99EEFF] border border-[#99EEFF]/50 rounded cursor-pointer transition-all font-mono-telemetry font-bold"
-            >
-              <Upload className="w-3.5 h-3.5 text-[#F57E00]" />
-              <span>{language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* < 640px Telemetry Slide-Up Bottom Sheet */}
-      {!isStageMode && isMobileTelemetryOpen && (
-        <>
-          <div
-            onClick={() => setIsMobileTelemetryOpen(false)}
-            className="sm:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]"
-            aria-hidden="true"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={language === 'es' ? 'Telemetría Técnica' : 'Technical Telemetry'}
-            className="sm:hidden fixed inset-x-0 bottom-0 z-50 max-h-[82dvh] flex flex-col bg-[#0e1b24]/98 border-t-2 border-[#99EEFF]/50 rounded-t-2xl shadow-[0_-12px_40px_rgba(0,0,0,0.85)] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
-          >
-            <div className="w-10 h-1 bg-[#99EEFF]/35 rounded-full mx-auto mt-2.5 shrink-0" />
-            <div className="px-4 py-2.5 border-b border-[#99EEFF]/20 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <Cpu className="w-4 h-4 text-[#F57E00] shrink-0" />
-                <span className="font-heading font-bold text-white text-xs truncate">
-                  {language === 'es' ? 'TELEMETRÍA TÉCNICA' : 'TECHNICAL TELEMETRY'}
-                </span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-mono-telemetry border whitespace-nowrap shrink-0 ${
-                    perfStats.fps >= 55
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : perfStats.fps >= 30
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                        : 'bg-red-500/20 text-red-300 border-red-500/40'
-                  }`}
-                >
-                  {perfStats.fps} FPS · {perfStats.frameTimeMs.toFixed(1)} ms
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsMobileTelemetryOpen(false)}
-                aria-label={language === 'es' ? 'Cerrar telemetría' : 'Close telemetry'}
-                className="min-h-[44px] min-w-[44px] rounded-lg bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/35 flex items-center justify-center shrink-0 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="overflow-y-auto overscroll-contain p-4 space-y-3 text-xs">
-              {telemetryBodyContent}
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* < 640px "Más / More" Tools Slide-Up Bottom Sheet */}
-      {!isStageMode && isMobileMoreOpen && (
-        <>
-          <div
-            onClick={() => setIsMobileMoreOpen(false)}
-            className="sm:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]"
-            aria-hidden="true"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={language === 'es' ? 'Herramientas del Visor' : 'Viewer Tools'}
-            className="sm:hidden fixed inset-x-0 bottom-0 z-50 max-h-[82dvh] flex flex-col bg-[#0e1b24]/98 border-t-2 border-[#99EEFF]/50 rounded-t-2xl shadow-[0_-12px_40px_rgba(0,0,0,0.85)] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
-          >
-            <div className="w-10 h-1 bg-[#99EEFF]/35 rounded-full mx-auto mt-2.5 shrink-0" />
-            <div className="px-4 py-2.5 border-b border-[#99EEFF]/20 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <Sliders className="w-4 h-4 text-[#F57E00] shrink-0" />
-                <span className="font-heading font-bold text-white text-xs truncate">
-                  {language === 'es' ? 'HERRAMIENTAS DEL VISOR' : 'VIEWER TOOLS'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsMobileMoreOpen(false)}
-                aria-label={language === 'es' ? 'Cerrar herramientas' : 'Close tools'}
-                className="min-h-[44px] min-w-[44px] rounded-lg bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/35 flex items-center justify-center shrink-0 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
-              {/* Exposure Slider */}
-              <div className="p-3 rounded-lg bg-[#162937]/90 border border-[#99EEFF]/25 space-y-2">
-                <div className="flex items-center justify-between font-mono-telemetry text-[11px]">
-                  <span className="flex items-center gap-1.5 text-slate-200 font-bold">
-                    <Sun className="w-4 h-4 text-[#F57E00]" />
-                    <span>{language === 'es' ? 'EXPOSICIÓN PBR (EXP)' : 'PBR EXPOSURE (EXP)'}</span>
-                  </span>
-                  <span className="text-[#99EEFF] font-bold">{exposure.toFixed(1)}</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.6"
-                  max="2.2"
-                  step="0.1"
-                  value={exposure}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    setExposure(val);
-                    if (sceneRefs.current.renderer) {
-                      sceneRefs.current.renderer.toneMappingExposure = val;
-                    }
-                  }}
-                  className="w-full h-8 touch-none accent-[#F57E00]"
-                />
-              </div>
-
-              {/* Exploded View Controls */}
-              <div className="p-3 rounded-lg bg-[#162937]/90 border border-[#99EEFF]/25 space-y-3">
                 <button
                   type="button"
-                  onClick={handleToggleExplodedView}
-                  disabled={activeExplodedCount < 2}
-                  className={`w-full min-h-[44px] px-3 py-2 rounded flex items-center justify-between font-mono-telemetry font-bold border transition-all ${
-                    activeExplodedCount < 2
-                      ? 'bg-[#244156]/40 text-slate-500 border-slate-600/40 cursor-not-allowed'
-                      : isExplodedView
-                        ? 'bg-[#F57E00] text-black border-[#F57E00]'
-                        : 'bg-[#244156] text-slate-100 border-[#99EEFF]/35 cursor-pointer'
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    setIsTelemetryOpen(false);
+                    setIsMorePanelOpen(true);
+                  }}
+                  aria-expanded={isMorePanelOpen}
+                  className={`viewer-focus-ring relative min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                    isMorePanelOpen
+                      ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                      : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/45'
                   }`}
                 >
-                  <span className="flex items-center gap-2">
-                    <Split className="w-4 h-4" />
-                    <span>{language === 'es' ? 'VISTA EXPLOSIONADA' : 'EXPLODED VIEW'}</span>
+                  <Sliders className="w-4 h-4 shrink-0" />
+                  <span className="truncate max-w-full">
+                    {language === 'es' ? 'MÁS' : 'MORE'}
                   </span>
-                  <span>{activeExplodedCount > 0 ? `[${activeExplodedCount}]` : '[1]'}</span>
+                  {(isExplodedView || visibleMeasurements.length > 0) && (
+                    <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#F57E00]" />
+                  )}
                 </button>
+              </div>
+            )}
 
-                {activeExplodedCount < 2 && (
-                  <p className="text-[11px] font-mono-telemetry text-slate-400">
-                    {language === 'es'
-                      ? 'Modelo de una sola malla; sin piezas separables.'
-                      : 'Single-mesh model; no separable parts.'}
-                  </p>
-                )}
+            {/* >= 640px Bottom Inspection Bay Tactical Dock (NORMAL & TEATRO only) */}
+            {!isExpanded && (
+              <div className="hidden sm:flex z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-4 sm:px-6 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleToggleWireframe}
+                    aria-pressed={isWireframe}
+                    className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 cursor-pointer ${
+                      isWireframe
+                        ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
+                        : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>WIREFRAME [{isWireframe ? 'ON' : 'OFF'}]</span>
+                  </button>
 
-                {isExplodedView && (
-                  <div className="space-y-2.5 pt-2 border-t border-[#F57E00]/30">
-                    <div className="flex items-center justify-between font-mono-telemetry text-[11px]">
-                      <span className="text-[#F57E00] font-bold">
-                        {language === 'es' ? 'FACTOR DE DESPIECE' : 'EXPLOSION FACTOR'}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClickSound();
+                      const next = !autoRotate;
+                      setAutoRotate(next);
+                      autoRotateRef.current = next;
+                    }}
+                    aria-pressed={autoRotate}
+                    className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 cursor-pointer ${
+                      autoRotate
+                        ? 'bg-[#99EEFF] text-black border-[#99EEFF] shadow-[0_0_12px_rgba(153,238,255,0.5)]'
+                        : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF] hover:text-white'
+                    }`}
+                    title={
+                      language === 'es'
+                        ? 'Activar o pausar animación de rotación en 360 grados'
+                        : 'Toggle 360° turntable asset rotation animation'
+                    }
+                  >
+                    <RotateCw
+                      className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                      style={autoRotate ? { animationDuration: '4s' } : undefined}
+                    />
+                    <span>
+                      {language === 'es' ? 'ROTACIÓN 360°' : '360° ROTATION'} [
+                      {autoRotate ? 'ON' : 'OFF'}]
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleResetCamera}
+                    className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2e526d] text-slate-200 border border-[#99EEFF]/30 flex items-center gap-1.5 font-mono-telemetry transition-colors duration-150 cursor-pointer"
+                    title={language === 'es' ? 'Centrar perspectiva' : 'Reset perspective'}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#99EEFF]" />
+                    <span>{language === 'es' ? 'CENTRAR' : 'RESET'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClickSound();
+                      const next = !isMeasureMode;
+                      isMeasureModeRef.current = next;
+                      setIsMeasureMode(next);
+                      if (!next) {
+                        pendingPointRef.current = null;
+                        setPendingMeasurePoint(null);
+                      }
+                    }}
+                    aria-pressed={isMeasureMode}
+                    className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 cursor-pointer ${
+                      isMeasureMode
+                        ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
+                        : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+                    }`}
+                    title={
+                      language === 'es'
+                        ? 'Medir distancias reales sobre el modelo 3D (Esc cancela)'
+                        : 'Measure real distances on the 3D model (Esc cancels)'
+                    }
+                  >
+                    <Ruler className="w-3.5 h-3.5" />
+                    <span>
+                      {t.inspectionBay.measureTool} [{isMeasureMode ? 'ON' : 'OFF'}]
+                    </span>
+                  </button>
+
+                  {pendingMeasurePoint && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClickSound();
+                        pendingPointRef.current = null;
+                        setPendingMeasurePoint(null);
+                      }}
+                      className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-amber-950/80 hover:bg-amber-900/80 text-amber-200 border border-[#F57E00]/60 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors duration-150 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5 text-[#F57E00]" />
+                      <span>{language === 'es' ? 'CANCELAR P1 [ESC]' : 'CANCEL P1 [ESC]'}</span>
+                    </button>
+                  )}
+
+                  {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClickSound();
+                        pendingPointRef.current = null;
+                        setPendingMeasurePoint(null);
+                        clearMeasurements(activeModelKey);
+                      }}
+                      className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-400/50 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors duration-150 cursor-pointer"
+                      title={
+                        language === 'es'
+                          ? 'Borrar todas las mediciones del modelo actual'
+                          : 'Clear all measurements for current model'
+                      }
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                      <span>
+                        {t.inspectionBay.measureClear}
+                        {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
                       </span>
-                      <span className="text-[#99EEFF] font-bold">
-                        {Math.round(explodeFactor * 100)}%
-                      </span>
-                    </div>
+                    </button>
+                  )}
+
+                  <div className="min-h-[44px] flex items-center gap-2 text-slate-300 font-mono-telemetry text-[11px] bg-[#244156]/60 px-2.5 py-1.5 rounded border border-[#99EEFF]/20">
+                    <Sun className="w-3.5 h-3.5 text-[#F57E00]" />
+                    <span>EXP:</span>
                     <input
                       type="range"
-                      min="0"
-                      max="1"
-                      step="0.01"
-                      value={explodeFactor}
-                      onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
-                      className="w-full h-8 touch-none accent-[#F57E00]"
+                      min="0.6"
+                      max="2.2"
+                      step="0.1"
+                      value={exposure}
+                      aria-label={t.inspectionBay.exposure}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        setExposure(val);
+                        if (sceneRefs.current.renderer) {
+                          sceneRefs.current.renderer.toneMappingExposure = val;
+                        }
+                      }}
+                      className="viewer-focus-ring w-16 touch-none accent-[#F57E00]"
                     />
-                    <div className="flex flex-wrap gap-2">
+                  </div>
+
+                  <span
+                    className="inline-flex"
+                    title={
+                      activeExplodedCount < 2
+                        ? 'Modelo de una sola malla; sin piezas separables'
+                        : language === 'es'
+                          ? 'Alternar vista explosionada de componentes'
+                          : 'Toggle exploded view'
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={handleToggleExplodedView}
+                      disabled={activeExplodedCount < 2}
+                      aria-pressed={isExplodedView}
+                      className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 ${
+                        activeExplodedCount < 2
+                          ? 'bg-[#244156]/40 text-slate-500 border-slate-600/40 cursor-not-allowed opacity-60'
+                          : isExplodedView
+                            ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.6)] cursor-pointer'
+                            : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF] cursor-pointer'
+                      }`}
+                    >
+                      <Split className="w-3.5 h-3.5" />
+                      <span>
+                        {language === 'es' ? 'VISTA EXPLOSIONADA' : 'EXPLODED VIEW'}
+                        {activeExplodedCount > 0 ? ` [${activeExplodedCount}]` : ''}
+                      </span>
+                    </button>
+                  </span>
+
+                  {isExplodedView && (
+                    <div className="min-h-[44px] flex items-center gap-2 bg-[#162937]/95 px-3 py-1.5 rounded border border-[#F57E00]/40 flex-wrap">
+                      <span className="font-mono-telemetry text-[11px] text-[#F57E00] font-bold min-w-[34px]">
+                        {Math.round(explodeFactor * 100)}%
+                      </span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value={explodeFactor}
+                        aria-label={t.inspectionBay.explosionDistance}
+                        onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
+                        className="viewer-focus-ring w-20 sm:w-28 touch-none accent-[#F57E00] cursor-pointer"
+                        title={
+                          language === 'es'
+                            ? 'Ajustar distancia de despiece'
+                            : 'Adjust explosion distance'
+                        }
+                      />
+
                       <button
                         type="button"
                         onClick={handleToggleAutoExplode}
-                        className={`min-h-[44px] flex-1 px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold border flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`viewer-focus-ring min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
                           autoExplode
-                            ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
-                            : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
+                            ? 'bg-[#99EEFF] text-black font-bold border-[#99EEFF]'
+                            : 'bg-[#244156] text-slate-300 border-[#99EEFF]/20 hover:border-[#99EEFF]'
                         }`}
+                        title={
+                          language === 'es' ? 'Ciclo continuo de ensamblaje' : 'Auto cycle assembly'
+                        }
                       >
-                        {autoExplode ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                        {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                         <span>AUTO</span>
                       </button>
+
                       <button
                         type="button"
                         onClick={() => setShowGuideLines(!showGuideLines)}
-                        className={`min-h-[44px] flex-1 px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold border cursor-pointer ${
+                        className={`viewer-focus-ring min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border transition-all duration-150 cursor-pointer ${
                           showGuideLines
-                            ? 'bg-[#244156] text-[#99EEFF] border-[#99EEFF]/50'
-                            : 'bg-[#244156]/50 text-slate-400 border-slate-600/40'
+                            ? 'bg-[#244156] text-[#99EEFF] font-bold border-[#99EEFF]/50'
+                            : 'bg-[#244156]/50 text-slate-400 border-transparent'
                         }`}
+                        title={
+                          language === 'es' ? 'Líneas vectoriales de anclaje CAD' : 'CAD guide lines'
+                        }
                       >
                         CAD
                       </button>
+
                       {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
                         <button
                           type="button"
@@ -4294,13 +4846,18 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                               handleTogglePhoneDecomposed(!isDecomposedStructure);
                             }
                           }}
-                          className={`min-h-[44px] w-full px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold border flex items-center justify-center gap-1.5 cursor-pointer ${
+                          className={`viewer-focus-ring min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
                             isDecomposedStructure
-                              ? 'bg-[#F57E00] text-black border-[#F57E00]'
-                              : 'bg-[#244156] text-slate-200 border-[#99EEFF]/35'
+                              ? 'bg-gradient-to-r from-[#F57E00] to-[#e66c00] text-black font-bold border-[#F57E00]'
+                              : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF]'
                           }`}
+                          title={
+                            language === 'es'
+                              ? 'Alternar entre GLB original y despiece multicapa'
+                              : 'Toggle multi-layer decomposed structure'
+                          }
                         >
-                          <Boxes className="w-3.5 h-3.5" />
+                          <Boxes className="w-3 h-3" />
                           <span>
                             {isDecomposedStructure
                               ? language === 'es'
@@ -4313,98 +4870,129 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                         </button>
                       )}
                     </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Measurement actions */}
-              {(isMeasureMode || visibleMeasurements.length > 0 || pendingMeasurePoint) && (
-                <div className="p-3 rounded-lg bg-[#162937]/90 border border-[#F57E00]/35 space-y-2">
-                  {pendingMeasurePoint && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClickSound();
-                        pendingPointRef.current = null;
-                        setPendingMeasurePoint(null);
-                      }}
-                      className="w-full min-h-[44px] px-3 py-2 rounded bg-amber-950/80 text-amber-200 border border-[#F57E00]/60 flex items-center justify-center gap-2 font-mono-telemetry font-bold cursor-pointer"
-                    >
-                      <X className="w-4 h-4 text-[#F57E00]" />
-                      <span>{language === 'es' ? 'CANCELAR P1' : 'CANCEL P1'}</span>
-                    </button>
-                  )}
-                  {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClickSound();
-                        pendingPointRef.current = null;
-                        setPendingMeasurePoint(null);
-                        clearMeasurements(activeModelKey);
-                      }}
-                      className="w-full min-h-[44px] px-3 py-2 rounded bg-red-950/75 text-red-200 border border-red-400/50 flex items-center justify-center gap-2 font-mono-telemetry font-bold cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4 text-red-400" />
-                      <span>
-                        {t.inspectionBay.measureClear}
-                        {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
-                      </span>
-                    </button>
                   )}
                 </div>
-              )}
 
-              {/* Upload Custom 3D File */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  fileInputRef.current?.click();
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-[#244156] to-[#1b3447] text-[#99EEFF] border border-[#99EEFF]/50 rounded font-mono-telemetry font-bold flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Upload className="w-4 h-4 text-[#F57E00]" />
-                <span>{language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}</span>
-              </button>
-            </div>
+                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="viewer-focus-ring min-h-[44px] flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-[#244156] to-[#1b3447] hover:from-[#1b3447] hover:to-[#2e5675] text-[#99EEFF] border border-[#99EEFF]/50 rounded cursor-pointer transition-all duration-150 font-mono-telemetry font-bold"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#F57E00]" />
+                    <span>{language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Unified Collapsible Telemetry Drawer (lateral on desktop, bottom sheet on mobile) */}
+            <TelemetryDrawer
+              isExpanded={isExpanded}
+              isOpen={isTelemetryOpen}
+              onClose={() => setIsTelemetryOpen(false)}
+              perfStats={perfStats}
+              onPointerInsideChange={setIsPointerInsideControls}
+            >
+              {telemetryBodyContent}
+            </TelemetryDrawer>
+
+            {/* Responsive More Tools Drawer */}
+            <MoreToolsDrawer
+              isExpanded={isExpanded}
+              isOpen={isMorePanelOpen}
+              onClose={() => setIsMorePanelOpen(false)}
+              onPointerInsideChange={setIsPointerInsideControls}
+              autoRotate={autoRotate}
+              onToggleAutoRotate={() => {
+                soundEngine.playClickSound();
+                const next = !autoRotate;
+                setAutoRotate(next);
+                autoRotateRef.current = next;
+              }}
+              onResetCamera={handleResetCamera}
+              exposure={exposure}
+              onExposureChange={(val) => {
+                setExposure(val);
+                if (sceneRefs.current.renderer) {
+                  sceneRefs.current.renderer.toneMappingExposure = val;
+                }
+              }}
+              activeExplodedCount={activeExplodedCount}
+              isExplodedView={isExplodedView}
+              onToggleExplodedView={handleToggleExplodedView}
+              explodeFactor={explodeFactor}
+              onExplodeFactorChange={handleExplodeSliderChange}
+              autoExplode={autoExplode}
+              onToggleAutoExplode={handleToggleAutoExplode}
+              showGuideLines={showGuideLines}
+              onToggleGuideLines={() => setShowGuideLines(!showGuideLines)}
+              activeModelId={activeModelId}
+              isDecomposedStructure={isDecomposedStructure}
+              onToggleDecomposedStructure={() => {
+                if (activeModelId === 'FUSION_CORE') {
+                  handleToggleApartmentDecomposed(!isDecomposedStructure);
+                } else {
+                  handleTogglePhoneDecomposed(!isDecomposedStructure);
+                }
+              }}
+              isMeasureMode={isMeasureMode}
+              visibleMeasurementsCount={visibleMeasurements.length}
+              hasPendingMeasurePoint={Boolean(pendingMeasurePoint)}
+              onCancelPendingMeasure={() => {
+                soundEngine.playClickSound();
+                pendingPointRef.current = null;
+                setPendingMeasurePoint(null);
+              }}
+              onClearMeasurements={() => {
+                soundEngine.playClickSound();
+                pendingPointRef.current = null;
+                setPendingMeasurePoint(null);
+                clearMeasurements(activeModelKey);
+              }}
+              onOpenBrief={() => {
+                soundEngine.playClickSound();
+                setIsBriefModalOpen(true);
+              }}
+              onUploadClick={() => fileInputRef.current?.click()}
+            />
+
+            {isBriefModalOpen && (
+              <Suspense fallback={null}>
+                <ClientBriefModal
+                  isOpen={isBriefModalOpen}
+                  selectedBriefId={selectedBriefId}
+                  onSelectBrief={setSelectedBriefId}
+                  onClose={() => setIsBriefModalOpen(false)}
+                  catalogModels={briefCatalogChoices}
+                  activeModelId={activeModelId}
+                  uploadedModelName={uploadedModelName}
+                  isLoadingModel={isLoadingModel}
+                  liveMetrics={{
+                    fileSizeBytes: stats.fileSizeBytes,
+                    triangles: stats.triangles,
+                    drawCalls: stats.drawCalls,
+                    maxTextureResolution: stats.maxTextureResolution,
+                    gltfErrors: gltfErrorsMetric
+                  }}
+                  gltfValidationStatus={validationState.status}
+                  canRunGltfValidate={Boolean(latestAssetBufferRef.current?.buffer)}
+                  onSelectCatalogModel={handleModelSelect}
+                  onTriggerGltfValidate={handleManualValidate}
+                  onOpenInAuditReport={handleOpenBriefInReport}
+                  shareUrl={buildShareUrl(selectedBriefId)}
+                />
+              </Suspense>
+            )}
+            {activeReport && (
+              <Suspense fallback={null}>
+                <AuditReportModal report={activeReport} onClose={() => setActiveReport(null)} />
+              </Suspense>
+            )}
           </div>
-        </>
-      )}
-
-      {isBriefModalOpen && (
-        <Suspense fallback={null}>
-          <ClientBriefModal
-            isOpen={isBriefModalOpen}
-            selectedBriefId={selectedBriefId}
-            onSelectBrief={setSelectedBriefId}
-            onClose={() => setIsBriefModalOpen(false)}
-            catalogModels={briefCatalogChoices}
-            activeModelId={activeModelId}
-            uploadedModelName={uploadedModelName}
-            isLoadingModel={isLoadingModel}
-            liveMetrics={{
-              fileSizeBytes: stats.fileSizeBytes,
-              triangles: stats.triangles,
-              drawCalls: stats.drawCalls,
-              maxTextureResolution: stats.maxTextureResolution,
-              gltfErrors: gltfErrorsMetric
-            }}
-            gltfValidationStatus={validationState.status}
-            canRunGltfValidate={Boolean(latestAssetBufferRef.current?.buffer)}
-            onSelectCatalogModel={handleModelSelect}
-            onTriggerGltfValidate={handleManualValidate}
-            onOpenInAuditReport={handleOpenBriefInReport}
-            shareUrl={buildShareUrl(selectedBriefId)}
-          />
-        </Suspense>
-      )}
-      {activeReport && (
-        <Suspense fallback={null}>
-          <AuditReportModal report={activeReport} onClose={() => setActiveReport(null)} />
-        </Suspense>
-      )}
-    </div>
+        );
+      }}
+    </ExpandableViewer>
   );
 };
 

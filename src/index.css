@@ -154,6 +154,29 @@
   display: none !important;
 }
 
+/* Viewer transitions capped <= 150ms & strict prefers-reduced-motion compliance */
+.viewer-motion {
+  transition-duration: 150ms;
+}
+
+.viewer-focus-ring:focus-visible {
+  outline: 2px solid #99EEFF;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(14, 27, 36, 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer-motion,
+  .viewer-motion *,
+  .viewer-motion *::before,
+  .viewer-motion *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 7px;

@@ -7,14 +7,13 @@
  * and full Stage Mode exit button.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Terminal,
   Volume2,
   VolumeX,
   Eye,
-  Maximize2,
-  Minimize2,
+  RectangleHorizontal,
   Globe,
   Briefcase,
   Menu,
@@ -27,21 +26,24 @@ import { useLanguage } from '../context/LanguageContext';
 import { useInspectionData } from '../context/InspectionDataContext';
 import { useQuality } from '../context/QualityContext';
 import { QualityTier } from '../quality/qualityProfiles';
+import { PWAInstallButton } from './PWAInstallButton';
 import logoCompact from '../assets/images/iguananetconcept-removebg-preview2.png';
 
 interface IguanaGlassHUDProps {
   isMuted: boolean;
   onToggleMute: () => void;
-  isStageMode: boolean;
-  onToggleStageMode: () => void;
+  isTheaterMode: boolean;
+  isViewerExpanded?: boolean;
+  onToggleTheaterMode: () => void;
   onOpenGatekeeper: () => void;
 }
 
 export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
   isMuted,
   onToggleMute,
-  isStageMode,
-  onToggleStageMode,
+  isTheaterMode,
+  isViewerExpanded = false,
+  onToggleTheaterMode,
   onOpenGatekeeper
 }) => {
   const { language, setLanguage, t } = useLanguage();
@@ -63,19 +65,15 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
     return targetTier === 'HIGH' ? 'HI' : targetTier === 'MEDIUM' ? 'MED' : 'LOW';
   };
 
-  useEffect(() => {
-    if (isStageMode) {
-      setIsMobileMenuOpen(false);
-      setIsQualityMenuOpen(false);
-    }
-  }, [isStageMode]);
-
   const scrollTo = (id: string) => {
     soundEngine.playClickSound();
     setIsMobileMenuOpen(false);
     const el = document.getElementById(id);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
     }
   };
 
@@ -86,34 +84,19 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
     }
   };
 
-  if (isStageMode) {
-    return (
-      <header className="fixed top-0 right-0 z-40 pointer-events-none select-none pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[env(safe-area-inset-left)]">
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playClickSound();
-            onToggleStageMode();
-          }}
-          className="pointer-events-auto min-h-[44px] min-w-[44px] px-3 py-2 bg-[#0e1b24]/92 hover:bg-[#162937] border border-[#F57E00] text-[#F57E00] rounded-lg font-mono-telemetry text-xs font-bold flex items-center gap-2 shadow-xl backdrop-blur-md cursor-pointer"
-          title={t.hud.stageTooltipExit}
-        >
-          <Minimize2 className="w-4 h-4 shrink-0" />
-          <span>{language === 'es' ? 'SALIR ESCENARIO' : 'EXIT STAGE'}</span>
-        </button>
-      </header>
-    );
+  if (isViewerExpanded) {
+    return null;
   }
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-30 pointer-events-none select-none pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+    <header className="viewer-motion fixed top-0 left-0 right-0 z-30 pointer-events-none select-none pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Top Glass Navigation Bar */}
       <div className="mx-auto px-1.5 sm:px-6 py-2 sm:py-2.5 max-w-7xl flex items-center justify-between gap-1 sm:gap-3 min-w-0">
         {/* Official IguanaNet Logo */}
         <button
           type="button"
           onClick={() => scrollTo('inspection-bay')}
-          className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-2.5 bg-[#162937]/90 hover:bg-[#1a3142] backdrop-blur-md border border-[#99EEFF]/30 px-2 sm:px-3 py-1 clip-chamfer-45 pointer-events-auto shadow-lg transition-all cursor-pointer group shrink-0"
+          className="viewer-focus-ring min-h-[44px] min-w-[44px] flex items-center justify-center gap-2.5 bg-[#162937]/90 hover:bg-[#1a3142] backdrop-blur-md border border-[#99EEFF]/30 px-2 sm:px-3 py-1 clip-chamfer-45 pointer-events-auto shadow-lg transition-all duration-150 cursor-pointer group shrink-0"
           title="IguanaNet - Luis Casanova Portfolio"
           aria-label="IguanaNet - Ir al visor 3D"
         >
@@ -123,7 +106,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             className="h-7 sm:h-9 w-auto object-contain filter drop-shadow-[0_0_10px_rgba(153,238,255,0.4)]"
           />
           <div className="hidden sm:flex flex-col text-left border-l border-[#99EEFF]/20 pl-2.5">
-            <span className="font-heading font-black text-white text-xs tracking-wider group-hover:text-[#99EEFF] transition-colors">
+            <span className="font-heading font-black text-white text-xs tracking-wider group-hover:text-[#99EEFF] transition-colors duration-150">
               LUIS CASANOVA
             </span>
             <span className="text-[10px] font-mono-telemetry text-slate-400">
@@ -137,7 +120,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
           <button
             type="button"
             onClick={() => scrollTo('inspection-bay')}
-            className="min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-[#99EEFF] hover:text-white transition-colors flex items-center gap-1 font-bold cursor-pointer"
+            className="viewer-focus-ring min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-[#99EEFF] hover:text-white transition-colors duration-150 flex items-center gap-1 font-bold cursor-pointer"
           >
             <Eye className="w-3.5 h-3.5 text-[#F57E00]" />
             <span>{t.hud.navInspectionBay}</span>
@@ -146,7 +129,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
           <button
             type="button"
             onClick={() => scrollTo('catalogo-produccion')}
-            className="min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-slate-300 hover:text-[#99EEFF] transition-colors cursor-pointer"
+            className="viewer-focus-ring min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-slate-300 hover:text-[#99EEFF] transition-colors duration-150 cursor-pointer"
           >
             {t.hud.navCatalog}
           </button>
@@ -154,7 +137,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
           <button
             type="button"
             onClick={() => scrollTo('identity-hub')}
-            className="min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-slate-300 hover:text-[#99EEFF] transition-colors cursor-pointer"
+            className="viewer-focus-ring min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-slate-300 hover:text-[#99EEFF] transition-colors duration-150 cursor-pointer"
           >
             {t.hud.navManifesto}
           </button>
@@ -162,7 +145,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
           <button
             type="button"
             onClick={() => scrollTo('trajectory-matrix')}
-            className="min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-slate-300 hover:text-[#99EEFF] transition-colors cursor-pointer"
+            className="viewer-focus-ring min-h-[44px] px-3 py-1.5 rounded hover:bg-[#244156] text-slate-300 hover:text-[#99EEFF] transition-colors duration-150 cursor-pointer"
           >
             {t.hud.navRoadmap}
           </button>
@@ -174,7 +157,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
           <button
             type="button"
             onClick={() => handleSetLang(language === 'es' ? 'en' : 'es')}
-            className="sm:hidden min-h-[44px] min-w-[44px] px-2 bg-[#162937]/95 border border-[#99EEFF]/45 rounded font-mono-telemetry text-xs font-bold text-[#99EEFF] flex items-center justify-center shrink-0 cursor-pointer"
+            className="viewer-focus-ring sm:hidden min-h-[44px] min-w-[44px] px-2 bg-[#162937]/95 border border-[#99EEFF]/45 rounded font-mono-telemetry text-xs font-bold text-[#99EEFF] flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
             title={t.hud.langToggleTooltip}
             aria-label={t.hud.langToggleTooltip}
           >
@@ -183,14 +166,14 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
 
           {/* Desktop/Tablet Bilingual Switcher: [ ES | EN ] */}
           <div
-            className="hidden sm:flex items-center bg-[#162937]/95 hover:bg-[#1a3142] border border-[#99EEFF]/40 rounded p-0.5 shadow-md font-mono-telemetry text-xs transition-all"
+            className="hidden sm:flex items-center bg-[#162937]/95 hover:bg-[#1a3142] border border-[#99EEFF]/40 rounded p-0.5 shadow-md font-mono-telemetry text-xs transition-all duration-150"
             title={t.hud.langToggleTooltip}
           >
             <Globe className="w-3.5 h-3.5 text-[#99EEFF] mx-1.5 shrink-0" />
             <button
               type="button"
               onClick={() => handleSetLang('es')}
-              className={`min-h-[44px] min-w-[44px] px-2 rounded text-[11px] font-bold transition-all cursor-pointer ${
+              className={`viewer-focus-ring min-h-[44px] min-w-[44px] px-2 rounded text-[11px] font-bold transition-all duration-150 cursor-pointer ${
                 language === 'es'
                   ? 'bg-[#99EEFF] text-black shadow-[0_0_10px_rgba(153,238,255,0.6)]'
                   : 'text-slate-400 hover:text-white'
@@ -202,7 +185,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             <button
               type="button"
               onClick={() => handleSetLang('en')}
-              className={`min-h-[44px] min-w-[44px] px-2 rounded text-[11px] font-bold transition-all cursor-pointer ${
+              className={`viewer-focus-ring min-h-[44px] min-w-[44px] px-2 rounded text-[11px] font-bold transition-all duration-150 cursor-pointer ${
                 language === 'en'
                   ? 'bg-[#99EEFF] text-black shadow-[0_0_10px_rgba(153,238,255,0.6)]'
                   : 'text-slate-400 hover:text-white'
@@ -221,7 +204,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
               setIsBriefModalOpen(true);
               scrollTo('inspection-bay');
             }}
-            className={`min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 px-2 sm:px-3 py-2 border rounded text-[11px] sm:text-xs font-mono-telemetry font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 px-2 sm:px-3 py-2 border rounded text-[11px] sm:text-xs font-mono-telemetry font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
               isBriefModalOpen
                 ? 'bg-[#F57E00] text-black border-[#F57E00]'
                 : 'bg-[#162937]/90 hover:bg-[#244156] border-[#99EEFF]/35 text-[#99EEFF]'
@@ -239,12 +222,17 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
               soundEngine.playClickSound();
               onOpenGatekeeper();
             }}
-            className="hidden lg:flex min-h-[44px] items-center gap-1.5 px-3 py-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded text-xs font-mono-telemetry text-slate-200 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className="viewer-focus-ring hidden lg:flex min-h-[44px] items-center gap-1.5 px-3 py-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded text-xs font-mono-telemetry text-slate-200 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
             title={t.hud.introGateTooltip}
           >
             <Terminal className="w-3.5 h-3.5 text-[#99EEFF]" />
             <span>{t.hud.introGate}</span>
           </button>
+
+          {/* In-App PWA Install Trigger (only renders when installable or iOS Safari non-standalone) */}
+          <div className="hidden lg:flex shrink-0">
+            <PWAInstallButton variant="hud" />
+          </div>
 
           {/* Audio Mute/Unmute (Touch equiv. to [M]) */}
           <button
@@ -253,7 +241,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
               onToggleMute();
               soundEngine.playClickSound();
             }}
-            className={`min-h-[44px] min-w-[44px] p-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+            className={`viewer-focus-ring min-h-[44px] min-w-[44px] p-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded flex items-center justify-center transition-colors duration-150 shrink-0 cursor-pointer ${
               isMuted ? 'text-slate-500' : 'text-[#99EEFF]'
             }`}
             title={isMuted ? t.hud.audioTooltipOff : t.hud.audioTooltipOn}
@@ -262,18 +250,23 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
-          {/* Stage Mode Toggle (Touch equiv. to [F]) */}
+          {/* Desktop-only Theater Mode Toggle ([F]) */}
           <button
             type="button"
             onClick={() => {
               soundEngine.playClickSound();
-              onToggleStageMode();
+              onToggleTheaterMode();
             }}
-            className="min-h-[44px] min-w-[44px] p-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded text-slate-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-            title={t.hud.stageTooltipEnter}
-            aria-label={t.hud.stageTooltipEnter}
+            aria-pressed={isTheaterMode}
+            className={`viewer-focus-ring hidden lg:flex min-h-[44px] min-w-[44px] p-2 border rounded items-center justify-center transition-colors duration-150 shrink-0 cursor-pointer ${
+              isTheaterMode
+                ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                : 'bg-[#162937]/90 hover:bg-[#244156] border-[#99EEFF]/30 text-slate-300'
+            }`}
+            title={isTheaterMode ? t.hud.stageTooltipExit : t.hud.stageTooltipEnter}
+            aria-label={isTheaterMode ? t.hud.stageTooltipExit : t.hud.stageTooltipEnter}
           >
-            <Maximize2 className="w-4 h-4" />
+            <RectangleHorizontal className="w-4 h-4" />
           </button>
 
           {/* Manual Quality Selector Popover Trigger (>= 640px bar) */}
@@ -286,7 +279,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
               }}
               aria-expanded={isQualityMenuOpen}
               aria-label={t.hud.qualityMenuTitle}
-              className={`min-h-[44px] px-2.5 py-2 border rounded text-[11px] font-mono-telemetry font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`viewer-focus-ring min-h-[44px] px-2.5 py-2 border rounded text-[11px] font-mono-telemetry font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors duration-150 ${
                 isQualityMenuOpen
                   ? 'bg-[#F57E00] text-black border-[#F57E00]'
                   : 'bg-[#162937]/90 hover:bg-[#244156] border-[#99EEFF]/35 text-[#99EEFF]'
@@ -322,7 +315,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                     enableAutoMode();
                     setIsQualityMenuOpen(false);
                   }}
-                  className={`min-h-[44px] px-2.5 py-1.5 rounded flex items-center justify-between text-left cursor-pointer transition-colors ${
+                  className={`viewer-focus-ring min-h-[44px] px-2.5 py-1.5 rounded flex items-center justify-between text-left cursor-pointer transition-colors duration-150 ${
                     mode === 'auto'
                       ? 'bg-[#99EEFF] text-black font-bold'
                       : 'bg-[#162937]/70 hover:bg-[#244156] text-slate-200'
@@ -346,7 +339,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                         selectManualTier(opt);
                         setIsQualityMenuOpen(false);
                       }}
-                      className={`min-h-[44px] px-2.5 py-1.5 rounded flex items-center justify-between text-left cursor-pointer transition-colors ${
+                      className={`viewer-focus-ring min-h-[44px] px-2.5 py-1.5 rounded flex items-center justify-between text-left cursor-pointer transition-colors duration-150 ${
                         isSelectedManual
                           ? 'bg-[#F57E00] text-black font-bold'
                           : 'bg-[#162937]/70 hover:bg-[#244156] text-slate-200'
@@ -374,7 +367,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             }}
             aria-expanded={isMobileMenuOpen}
             aria-label={language === 'es' ? 'Menú de secciones y calidad' : 'Sections & quality menu'}
-            className={`lg:hidden min-h-[44px] min-w-[44px] px-1.5 border rounded flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer ${
+            className={`viewer-focus-ring lg:hidden min-h-[44px] min-w-[44px] px-1.5 border rounded flex items-center justify-center gap-1 transition-colors duration-150 shrink-0 cursor-pointer ${
               isMobileMenuOpen
                 ? 'bg-[#F57E00] text-black border-[#F57E00]'
                 : 'bg-[#162937]/90 hover:bg-[#244156] border-[#99EEFF]/35 text-[#99EEFF]'
@@ -398,7 +391,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             <button
               type="button"
               onClick={() => scrollTo('inspection-bay')}
-              className="min-h-[44px] px-3 py-2 rounded bg-[#162937]/80 hover:bg-[#244156] text-[#99EEFF] font-bold flex items-center gap-2 text-left cursor-pointer"
+              className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-[#162937]/80 hover:bg-[#244156] text-[#99EEFF] font-bold flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer"
             >
               <Eye className="w-4 h-4 text-[#F57E00] shrink-0" />
               <span className="truncate">{t.hud.navInspectionBay}</span>
@@ -406,25 +399,25 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             <button
               type="button"
               onClick={() => scrollTo('catalogo-produccion')}
-              className="min-h-[44px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center text-left cursor-pointer"
+              className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center text-left transition-colors duration-150 cursor-pointer"
             >
               <span className="truncate">{t.hud.navCatalog}</span>
             </button>
             <button
               type="button"
               onClick={() => scrollTo('identity-hub')}
-              className="min-h-[44px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center text-left cursor-pointer"
+              className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center text-left transition-colors duration-150 cursor-pointer"
             >
               <span className="truncate">{t.hud.navManifesto}</span>
             </button>
             <button
               type="button"
               onClick={() => scrollTo('trajectory-matrix')}
-              className="min-h-[44px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center text-left cursor-pointer"
+              className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center text-left transition-colors duration-150 cursor-pointer"
             >
               <span className="truncate">{t.hud.navRoadmap}</span>
             </button>
-            <div className="border-t border-[#99EEFF]/20 pt-1.5">
+            <div className="border-t border-[#99EEFF]/20 pt-1.5 space-y-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -432,11 +425,15 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                   setIsMobileMenuOpen(false);
                   onOpenGatekeeper();
                 }}
-                className="w-full min-h-[44px] px-3 py-2 rounded bg-[#244156]/80 hover:bg-[#2e526d] text-slate-100 flex items-center gap-2 text-left cursor-pointer"
+                className="viewer-focus-ring w-full min-h-[44px] px-3 py-2 rounded bg-[#244156]/80 hover:bg-[#2e526d] text-slate-100 flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer"
               >
                 <Terminal className="w-4 h-4 text-[#99EEFF] shrink-0" />
                 <span>{t.hud.introGate}</span>
               </button>
+              <PWAInstallButton
+                variant="menu"
+                onActionStart={() => setIsMobileMenuOpen(false)}
+              />
             </div>
 
             {/* Quality Profile Selector inside <1024px HUD menu */}
@@ -457,7 +454,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                     soundEngine.playClickSound();
                     enableAutoMode();
                   }}
-                  className={`min-h-[44px] px-2 py-1.5 rounded text-[11px] font-bold border flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`viewer-focus-ring min-h-[44px] px-2 py-1.5 rounded text-[11px] font-bold border flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                     mode === 'auto'
                       ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
                       : 'bg-[#162937]/70 text-slate-200 border-[#99EEFF]/25'
@@ -475,7 +472,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                         soundEngine.playClickSound();
                         selectManualTier(opt);
                       }}
-                      className={`min-h-[44px] px-2 py-1.5 rounded text-[11px] font-bold border flex items-center justify-center cursor-pointer ${
+                      className={`viewer-focus-ring min-h-[44px] px-2 py-1.5 rounded text-[11px] font-bold border flex items-center justify-center transition-colors duration-150 cursor-pointer ${
                         isSelectedManual
                           ? 'bg-[#F57E00] text-black border-[#F57E00]'
                           : 'bg-[#162937]/70 text-slate-200 border-[#99EEFF]/25'

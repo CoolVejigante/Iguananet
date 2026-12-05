@@ -34,7 +34,7 @@ const StaticVoidGradient: React.FC = () => (
 );
 
 function AppContent() {
-  const { profile, tier } = useQuality();
+  const { profile, tier, reportWebglContextLoss } = useQuality();
   const [showGatekeeper, setShowGatekeeper] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       return !new URLSearchParams(window.location.search).has('brief');
@@ -47,7 +47,8 @@ function AppContent() {
     }
     return false;
   });
-  const [isStageMode, setIsStageMode] = useState<boolean>(false);
+  const [isTheaterMode, setIsTheaterMode] = useState<boolean>(false);
+  const [isViewerExpanded, setIsViewerExpanded] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
 
   // Sync ?debug=1 snapshot when Void WebGL is replaced by CSS gradient (LOW tier)
@@ -78,55 +79,64 @@ function AppContent() {
     });
   }, []);
 
+  const handleToggleTheaterMode = useCallback(() => {
+    setIsTheaterMode((prev) => !prev);
+  }, []);
+
   // Global Keyboard Shortcuts
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
+      const targetTag = (e.target as HTMLElement | null)?.tagName;
+      if (targetTag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(targetTag)) {
         return;
       }
 
-      // Hotkey F: Stage Mode (Full screen immersion)
-      if (e.code === 'KeyF') {
-        e.preventDefault();
-        setIsStageMode((prev) => !prev);
-        soundEngine.playClickSound();
+      // Hotkey F: Desktop Theater Mode (full-width viewer without fullscreen)
+      if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+          e.preventDefault();
+          setIsTheaterMode((prev) => !prev);
+          soundEngine.playClickSound();
+        }
       }
       // Hotkey M: Mute
-      else if (e.code === 'KeyM') {
+      else if (e.code === 'KeyM' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         handleToggleMute();
       }
-      // Hotkey Esc: Exit Stage mode
-      else if (e.code === 'Escape') {
-        if (isStageMode) setIsStageMode(false);
-      }
-      // Numeric Keys 1-3: Quick section jump
-      else if (['1', '2', '3'].includes(e.key) && !e.ctrlKey && !e.metaKey) {
+      // Numeric Keys 1-3: Quick section jump (disabled while viewer is expanded)
+      else if (['1', '2', '3'].includes(e.key) && !e.ctrlKey && !e.metaKey && !isViewerExpanded) {
         soundEngine.playPillarSwitchSound();
         const targets = ['inspection-bay', 'catalogo-produccion', 'identity-hub', 'trajectory-matrix'];
         const targetId = targets[parseInt(e.key) - 1];
         if (targetId) {
           const el = document.getElementById(targetId);
-          el?.scrollIntoView({ behavior: 'smooth' });
+          const prefersReduced =
+            typeof window !== 'undefined' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          el?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
         }
       }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [handleToggleMute, isStageMode]);
+  }, [handleToggleMute, isViewerExpanded]);
 
   return (
     <div
       data-quality-tier={tier}
+      data-viewer-mode={isViewerExpanded ? 'expanded' : isTheaterMode ? 'theater' : 'normal'}
       className="relative w-full min-h-dvh-fallback bg-[#244156] text-slate-100 overflow-x-hidden select-none"
     >
-      {/* LAYER 0: The Void (Dynamic WebGL Canvas in HIGH/MEDIUM; CSS gradient in LOW) */}
+      {/* LAYER 0: The Void (Dynamic WebGL Canvas in HIGH/MEDIUM; paused while viewer expanded; CSS gradient in LOW) */}
       {profile.enableVoidCanvas ? (
         <Suspense fallback={<StaticVoidGradient />}>
           <IguanaVoidCanvas
             maxPixelRatio={profile.voidMaxPixelRatio}
             particleCount={profile.voidParticlesCount}
+            paused={isViewerExpanded}
+            onContextLost={reportWebglContextLoss}
           />
         </Suspense>
       ) : (
@@ -137,8 +147,9 @@ function AppContent() {
       <IguanaGlassHUD
         isMuted={isMuted}
         onToggleMute={handleToggleMute}
-        isStageMode={isStageMode}
-        onToggleStageMode={() => setIsStageMode(!isStageMode)}
+        isTheaterMode={isTheaterMode}
+        isViewerExpanded={isViewerExpanded}
+        onToggleTheaterMode={handleToggleTheaterMode}
         onOpenGatekeeper={() => setShowGatekeeper(true)}
       />
 
@@ -151,7 +162,14 @@ function AppContent() {
             </div>
           }
         >
-          <IguanaPortfolioMatrix isStageMode={isStageMode} />
+          <IguanaPortfolioMatrix
+            isTheaterMode={isTheaterMode}
+            onToggleTheaterMode={handleToggleTheaterMode}
+            isViewerExpanded={isViewerExpanded}
+            onViewerExpandedChange={setIsViewerExpanded}
+            isMuted={isMuted}
+            onToggleMute={handleToggleMute}
+          />
         </Suspense>
       )}
 
