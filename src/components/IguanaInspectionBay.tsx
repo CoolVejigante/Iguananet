@@ -257,6 +257,14 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       return false;
     }
   });
+  const [isTouchHintDismissed, setIsTouchHintDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem('iguananet_touch_hint_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const autoHideTimerRef = useRef<number | null>(null);
   const isViewerExpandedRef = useRef<boolean>(false);
@@ -339,6 +347,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       } else {
         setIsControlFocusedWithin(false);
         setIsPointerInsideControls(false);
+        if (isCoarsePointerRef.current) {
+          mountRef.current?.blur();
+          setIsCanvasFocused(false);
+        }
         clearAutoHideTimer();
       }
       onExpandedChange?.(expanded);
@@ -351,6 +363,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage.setItem('iguananet_rotate_hint_dismissed', '1');
+      } catch {
+        // Ignore storage errors in private browsing
+      }
+    }
+  }, []);
+
+  const handleDismissTouchHint = useCallback(() => {
+    setIsTouchHintDismissed(true);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem('iguananet_touch_hint_dismissed', '1');
       } catch {
         // Ignore storage errors in private browsing
       }
@@ -397,6 +420,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   reportWebglContextLossRef.current = reportWebglContextLoss;
   const isTheaterModeRef = useRef(isTheaterMode);
   isTheaterModeRef.current = isTheaterMode;
+  const isCanvasFocusedRef = useRef(isCanvasFocused);
+  isCanvasFocusedRef.current = isCanvasFocused;
 
   const getSharedDracoLoader = useCallback((): DRACOLoader => {
     if (!dracoLoaderRef.current) {
@@ -552,6 +577,40 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     emitMainDebug: null,
     syncLayoutResize: null
   });
+
+  const focusCanvas = useCallback(() => {
+    const container = mountRef.current;
+    if (!container) return;
+    container.style.touchAction = 'none';
+    container.style.overscrollBehavior = 'none';
+    const domEl = sceneRefs.current.renderer?.domElement;
+    if (domEl) {
+      domEl.style.touchAction = 'none';
+      domEl.style.overscrollBehavior = 'none';
+    }
+    container.focus({ preventScroll: true });
+    setIsCanvasFocused(true);
+  }, []);
+
+  const blurCanvas = useCallback(() => {
+    const container = mountRef.current;
+    const lockedNow = isViewerExpandedRef.current;
+    if (container) {
+      container.style.touchAction = lockedNow ? 'none' : 'pan-y';
+      container.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
+      const activeEl = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+      if (activeEl && container.contains(activeEl)) {
+        activeEl.blur();
+      }
+      container.blur();
+    }
+    const domEl = sceneRefs.current.renderer?.domElement;
+    if (domEl) {
+      domEl.style.touchAction = lockedNow ? 'none' : 'pan-y';
+      domEl.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
+    }
+    setIsCanvasFocused(false);
+  }, []);
 
   const uploadedModelRef = useRef<{
     object: THREE.Object3D | null;
@@ -1668,7 +1727,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     controls.dampingFactor = 0.05;
     controls.maxDistance = 20;
     controls.minDistance = 1.2;
-    const lockedNow = isViewerExpandedRef.current;
+    const lockedNow = isCanvasFocusedRef.current || isViewerExpandedRef.current;
+    container.style.touchAction = lockedNow ? 'none' : 'pan-y';
+    container.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
     renderer.domElement.style.touchAction = lockedNow ? 'none' : 'pan-y';
     renderer.domElement.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
     sceneRefs.current.controls = controls;
@@ -2472,7 +2533,57 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
       document.body.style.overscrollBehavior = prevBodyOverscroll;
     };
-  }, [isCanvasFocused, isViewerExpandedState]);
+  }, [isCanvasFocused, isViewerExpandedState, webglContextKey]);
+
+  // En táctil (NORMAL / TEATRO): al tocar fuera del visor cuando está bloqueado, desbloquea el scroll
+  useEffect(() => {
+    if (!isCanvasFocused || isViewerExpandedState || typeof document === 'undefined') {
+      return;
+    }
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && !isCoarsePointer) return;
+      const container = mountRef.current;
+      const target = e.target as Node | null;
+      if (!container || (target && !container.contains(target))) {
+        blurCanvas();
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown, { capture: true });
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown, { capture: true });
+    };
+  }, [isCanvasFocused, isViewerExpandedState, isCoarsePointer, blurCanvas]);
+
+  // En táctil (NORMAL / TEATRO): evita zoom de página en Safari al pellizcar con 2 dedos sin bloquear el scroll vertical con 1 dedo (pan-y)
+  useEffect(() => {
+    if (!isCoarsePointer || isViewerExpandedState) return;
+    const container = mountRef.current;
+    if (!container) return;
+
+    const preventSafariGesture = (event: Event) => {
+      if (typeof event.preventDefault === 'function') {
+        event.preventDefault();
+      }
+    };
+
+    const handleTwoFingerTouchMove = (event: TouchEvent) => {
+      if (event.touches.length >= 2 && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
+    container.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+    container.addEventListener('gesturechange', preventSafariGesture, { passive: false });
+    container.addEventListener('gestureend', preventSafariGesture, { passive: false });
+    container.addEventListener('touchmove', handleTwoFingerTouchMove, { passive: false });
+
+    return () => {
+      container.removeEventListener('gesturestart', preventSafariGesture);
+      container.removeEventListener('gesturechange', preventSafariGesture);
+      container.removeEventListener('gestureend', preventSafariGesture);
+      container.removeEventListener('touchmove', handleTwoFingerTouchMove);
+    };
+  }, [isCoarsePointer, isViewerExpandedState]);
 
   // Cancelar medición pendiente, salir de modo MEDIR o cerrar paneles abiertos con Esc antes de salir de expandido
   useEffect(() => {
@@ -3371,28 +3482,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     [inspectableModels, activeModelId, requestBuiltinModelLoad, onModelChange]
   );
 
-  const focusCanvas = () => {
-    const container = mountRef.current;
-    if (!container) return;
-    container.style.touchAction = 'none';
-    container.style.overscrollBehavior = 'none';
-    const domEl = sceneRefs.current.renderer?.domElement;
-    if (domEl) {
-      domEl.style.touchAction = 'none';
-      domEl.style.overscrollBehavior = 'none';
-    }
-    container.focus({ preventScroll: true });
-    setIsCanvasFocused(true);
-  };
-
-  const blurCanvas = () => {
-    const container = mountRef.current;
-    if (container) {
-      container.blur();
-    }
-    setIsCanvasFocused(false);
-  };
-
   const telemetryBodyContent = (
     <>
       <div className="space-y-1 font-mono-telemetry text-[11px]">
@@ -3903,8 +3992,18 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                   ? 'Visor 3D interactivo. Doble toque o doble clic para expandir.'
                   : 'Interactive 3D viewport. Double-tap or double-click to expand.'
               }
-              onFocus={() => setIsCanvasFocused(true)}
-              onBlur={() => setIsCanvasFocused(false)}
+              onFocus={(e) => {
+                if (e.currentTarget.matches(':focus-visible')) {
+                  setIsCanvasFocused(true);
+                }
+              }}
+              onBlur={(e) => {
+                const nextFocused = e.relatedTarget as Node | null;
+                if (nextFocused && e.currentTarget.contains(nextFocused)) {
+                  return;
+                }
+                setIsCanvasFocused(false);
+              }}
               onPointerDown={(e) => {
                 const targetEl = e.target as HTMLElement | null;
                 if (targetEl && targetEl.closest('[data-canvas-ui="true"]')) {
@@ -3912,6 +4011,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 }
                 if (isExpanded) {
                   wakeExpandedControls();
+                  focusCanvas();
+                  return;
+                }
+                if (e.pointerType === 'touch' || isCoarsePointer) {
+                  return;
                 }
                 focusCanvas();
               }}
@@ -3966,6 +4070,41 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Dismissible Touch Hint Pill (Touch-only, NORMAL & TEATRO, before orbit lock) */}
+              {!isExpanded &&
+                isCoarsePointer &&
+                (hasRequestedModel || Boolean(uploadedModelName)) &&
+                !pendingHeavyConfirm &&
+                !isTouchHintDismissed &&
+                !isCanvasFocused &&
+                !isMeasureMode &&
+                !isContextRecovering &&
+                !lowDowngradeNoticeVisible &&
+                !uploadError && (
+                  <div
+                    data-canvas-ui="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    role="note"
+                    className="viewer-motion absolute top-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[calc(100%-1.5rem)] pointer-events-auto"
+                  >
+                    <div className="flex items-center gap-1.5 pl-3 pr-1 py-0.5 rounded-full bg-[#0e1b24]/90 backdrop-blur-md border border-[#99EEFF]/35 text-[10px] sm:text-[11px] leading-tight font-mono-telemetry text-slate-200 shadow-lg">
+                      <span>{t.inspectionBay.touchOrbitHint}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          handleDismissTouchHint();
+                        }}
+                        aria-label={t.inspectionBay.touchOrbitHintDismiss}
+                        title={t.inspectionBay.touchOrbitHintDismiss}
+                        className="viewer-focus-ring min-h-[44px] min-w-[44px] -my-1 rounded-full hover:bg-[#244156] text-slate-300 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
               {/* Touch Focus Lock / Scroll Unlock Pill (NORMAL & TEATRO only) */}
               {!isExpanded &&

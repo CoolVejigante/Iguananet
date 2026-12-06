@@ -214,6 +214,8 @@ export interface Translations {
     doubleTapHint: string;
     rotateHintText: string;
     rotateHintDismiss: string;
+    touchOrbitHint: string;
+    touchOrbitHintDismiss: string;
     contextRecovering: string;
     contextRestartBtn: string;
     contextLowDowngradeTitle: string;
@@ -593,6 +595,8 @@ export const translationsMap: Record<Language, Translations> = {
       doubleTapHint: 'Doble toque o doble clic para alternar expandido',
       rotateHintText: 'Gira tu teléfono para ver más',
       rotateHintDismiss: 'Cerrar sugerencia de giro',
+      touchOrbitHint: 'Arrastra de lado para girar · pellizca para zoom',
+      touchOrbitHintDismiss: 'Cerrar sugerencia táctil',
       contextRecovering: 'Recuperando visor…',
       contextRestartBtn: 'Reiniciar visor',
       contextLowDowngradeTitle: 'Perfil BAJO activado automáticamente',
@@ -965,6 +969,8 @@ export const translationsMap: Record<Language, Translations> = {
       doubleTapHint: 'Double tap or double click to toggle expanded',
       rotateHintText: 'Rotate your phone for a wider view',
       rotateHintDismiss: 'Dismiss rotation hint',
+      touchOrbitHint: 'Drag sideways to rotate · pinch to zoom',
+      touchOrbitHintDismiss: 'Dismiss touch hint',
       contextRecovering: 'Recovering viewer…',
       contextRestartBtn: 'Restart viewer',
       contextLowDowngradeTitle: 'LOW profile enabled automatically',

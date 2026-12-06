@@ -101,7 +101,7 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
 
   return (
     <div
-      className="relative w-full h-44 sm:h-52 overflow-hidden rounded-md border border-[#99EEFF]/25 transition-all bg-gradient-to-b from-[#0b1720] to-[#162937] flex flex-col items-center justify-center p-4 select-none group/thumb shadow-inner"
+      className="relative w-full h-48 sm:h-52 overflow-hidden rounded-md border border-[#99EEFF]/25 transition-all bg-gradient-to-b from-[#0b1720] to-[#162937] flex flex-col items-center justify-center p-3 sm:p-4 pt-8 pb-7 select-none group/thumb shadow-inner"
     >
       {/* CAD Blueprint grid background */}
         <div
@@ -125,9 +125,9 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
       <div className="absolute bottom-2 right-2 w-2.5 h-2.5 border-b-2 border-r-2 border-[#99EEFF]" />
 
       {/* Holographic Wireframe 3D Isometric Mesh Icon */}
-      <div className="relative z-10 flex flex-col items-center justify-center space-y-2">
-        <div className="relative p-3 rounded-xl bg-[#244156]/60 border border-[#99EEFF]/35 [@media(hover:hover)]:group-hover/thumb:border-[#99EEFF] [@media(hover:hover)]:group-hover/thumb:shadow-[0_0_20px_rgba(153,238,255,0.45)] transition-all">
-          <svg className="w-12 h-12 text-[#99EEFF]" viewBox="0 0 48 48" fill="none">
+      <div className="relative z-10 flex flex-col items-center justify-center space-y-1.5 sm:space-y-2 max-w-full min-w-0">
+        <div className="relative p-2 sm:p-3 rounded-xl bg-[#244156]/60 border border-[#99EEFF]/35 [@media(hover:hover)]:group-hover/thumb:border-[#99EEFF] [@media(hover:hover)]:group-hover/thumb:shadow-[0_0_20px_rgba(153,238,255,0.45)] transition-all">
+          <svg className="w-9 h-9 sm:w-12 sm:h-12 text-[#99EEFF]" viewBox="0 0 48 48" fill="none">
             {/* Isometric 3D Wireframe Cube Projection */}
             <polygon points="24,4 44,14 44,34 24,44 4,34 4,14" strokeWidth="1.5" stroke="currentColor" fill="rgba(153,238,255,0.08)" />
             <line x1="24" y1="4" x2="24" y2="24" strokeWidth="1.5" stroke="currentColor" />
@@ -140,27 +140,27 @@ const GLBCardThumbnail: React.FC<GLBCardThumbnailProps> = ({
           </svg>
         </div>
 
-        <div className="text-center space-y-0.5">
-          <div className="text-[11px] font-heading font-bold text-white [@media(hover:hover)]:group-hover/thumb:text-[#99EEFF] transition-colors">
+        <div className="text-center space-y-0.5 max-w-full min-w-0 px-1">
+          <div className="text-[11px] font-heading font-bold text-white [@media(hover:hover)]:group-hover/thumb:text-[#99EEFF] transition-colors [overflow-wrap:break-word] hyphens-none leading-tight">
             {title}
           </div>
-          <div className="text-[9px] font-mono-telemetry text-slate-300 tracking-widest uppercase">
+          <div className="text-[9px] font-mono-telemetry text-slate-300 tracking-wider sm:tracking-widest uppercase truncate max-w-full">
             {fileName} • 3D PBR ASSET
           </div>
         </div>
       </div>
 
       {/* Top right badge */}
-      <div className="absolute top-2.5 right-2.5 px-2 py-0.5 text-[9px] font-mono-telemetry bg-[#0e1b24]/90 border border-[#99EEFF]/40 text-[#99EEFF] rounded flex items-center gap-1 shadow">
-        <Sparkles className="w-2.5 h-2.5 text-[#F57E00]" />
-        <span>GLB NATIVO</span>
+      <div className="absolute top-2 right-3 max-w-[calc(100%-1.5rem)] px-1.5 sm:px-2 py-0.5 text-[8px] sm:text-[9px] font-mono-telemetry bg-[#0e1b24]/90 border border-[#99EEFF]/40 text-[#99EEFF] rounded flex items-center gap-1 shadow pointer-events-none">
+        <Sparkles className="w-2.5 h-2.5 text-[#F57E00] shrink-0" />
+        <span className="truncate">GLB NATIVO</span>
       </div>
 
       {/* Bottom telemetry overlay */}
-      <div className="absolute bottom-2 inset-x-3 flex items-center justify-between text-[8px] font-mono-telemetry text-slate-400">
-        <span className="flex items-center gap-1 text-[#99EEFF]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#99EEFF]" />
-          MODELO 3D DISPONIBLE
+      <div className="absolute bottom-2 inset-x-3 flex items-center justify-between text-[8px] font-mono-telemetry text-slate-400 pointer-events-none">
+        <span className="flex items-center gap-1 text-[#99EEFF] min-w-0 truncate">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#99EEFF] shrink-0" />
+          <span className="truncate">MODELO 3D DISPONIBLE</span>
         </span>
       </div>
     </div>
@@ -640,17 +640,17 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                   key={art.id}
                   className="min-w-0 p-4 sm:p-6 bg-[#162937]/90 border border-[#99EEFF]/25 [@media(hover:hover)]:hover:border-[#99EEFF] clip-chamfer-45 transition-all duration-300 space-y-4 shadow-xl group"
                 >
-                  <div className="flex items-start justify-between gap-2 flex-wrap">
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[11px] font-mono-telemetry text-[#99EEFF] uppercase block">
+                  <div className="flex flex-col gap-2 sm:flex-row md:max-lg:flex-col sm:items-start sm:justify-between">
+                    <div className="min-w-0 w-full sm:w-auto sm:flex-1 md:max-lg:w-full">
+                      <span className="text-[11px] font-mono-telemetry text-[#99EEFF] uppercase block break-words">
                         {art.category}
                       </span>
-                      <h3 className="text-lg font-heading font-bold text-white [@media(hover:hover)]:group-hover:text-[#99EEFF] transition-colors break-words">
+                      <h3 className="text-lg font-heading font-bold text-white [@media(hover:hover)]:group-hover:text-[#99EEFF] transition-colors [overflow-wrap:break-word] hyphens-none text-balance leading-tight">
                         {art.title}
                       </h3>
                     </div>
 
-                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                    <div className="flex items-center gap-1.5 flex-wrap justify-start sm:justify-end md:max-lg:justify-start shrink-0 max-w-full">
                       {art.isExplosible && (
                         <span className="px-1.5 py-0.5 text-[9px] font-mono-telemetry bg-[#F57E00]/20 border border-[#F57E00] text-[#F57E00] rounded flex items-center gap-1 font-bold">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] animate-ping" />
@@ -684,9 +684,9 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                       <div className="absolute top-2 right-2 w-2 h-2 border-t border-r border-[#99EEFF]" />
 
                       {/* Corner Badge */}
-                      <div className="absolute top-2.5 right-2.5 px-2 py-0.5 text-[9px] font-mono-telemetry bg-[#0e1b24]/90 border border-[#99EEFF]/50 text-[#99EEFF] rounded flex items-center gap-1 shadow-md">
-                        <Sparkles className="w-2.5 h-2.5 text-[#F57E00]" />
-                        <span>{language === 'es' ? 'RENDER REAL' : 'REAL RENDER'}</span>
+                      <div className="absolute bottom-2 right-2.5 max-w-[calc(100%-1.25rem)] px-1.5 sm:px-2 py-0.5 text-[8px] sm:text-[9px] font-mono-telemetry bg-[#0e1b24]/90 border border-[#99EEFF]/50 text-[#99EEFF] rounded flex items-center gap-1 shadow-md pointer-events-none">
+                        <Sparkles className="w-2.5 h-2.5 text-[#F57E00] shrink-0" />
+                        <span className="truncate">{language === 'es' ? 'RENDER REAL' : 'REAL RENDER'}</span>
                       </div>
                     </div>
                   ) : art.modelPath ? (
@@ -696,44 +696,44 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                     />
                   ) : null}
 
-                  <p className="text-xs text-slate-300 leading-relaxed font-sans">
+                  <p className="text-xs text-slate-300 leading-relaxed font-sans min-w-0 [overflow-wrap:break-word]">
                     {art.description}
                   </p>
 
                   {/* Technical Specs Grid */}
-                  <div className="p-3 bg-[#0e1b24]/80 border border-[#99EEFF]/15 rounded-lg grid grid-cols-2 gap-2 text-[11px] font-mono-telemetry">
-                    <div>
+                  <div className="p-3 bg-[#0e1b24]/80 border border-[#99EEFF]/15 rounded-lg grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 text-[11px] font-mono-telemetry">
+                    <div className="min-w-0 break-words">
                       <span className="text-slate-500 block text-[10px]">{language === 'es' ? 'Geometría / Tris' : 'Geometry / Tris'}</span>
                       <span className="text-[#F57E00] font-bold">{art.specs.triangles}</span>
                     </div>
-                    <div>
+                    <div className="min-w-0 break-words">
                       <span className="text-slate-500 block text-[10px]">{language === 'es' ? 'Topología / Vértices' : 'Topology / Vertices'}</span>
                       <span className="text-[#99EEFF] font-bold">{art.specs.vertices}</span>
                     </div>
-                    <div>
+                    <div className="min-w-0 break-words">
                       <span className="text-slate-500 block text-[10px]">{t.catalog.specsTextures}</span>
                       <span className="text-slate-200">{art.specs.textures}</span>
                     </div>
-                    <div>
+                    <div className="min-w-0 break-words">
                       <span className="text-slate-500 block text-[10px]">{t.catalog.specsLighting}</span>
                       <span className="text-slate-200">{art.specs.pbrType}</span>
                     </div>
-                    <div className="col-span-2">
+                    <div className="col-span-1 min-[400px]:col-span-2 min-w-0 break-words">
                       <span className="text-slate-500 block text-[10px]">{t.catalog.specsCompression}</span>
                       <span className="text-emerald-400">{art.specs.compression}</span>
                     </div>
-                    <div className="col-span-2 pt-1 border-t border-[#99EEFF]/10 flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                    <div className="col-span-1 min-[400px]:col-span-2 min-w-0 pt-1 border-t border-[#99EEFF]/10 flex flex-col items-start sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-1 text-[10px]">
                       <span className="text-slate-400">{language === 'es' ? 'Estado en Entorno 3D:' : '3D Environment Status:'}</span>
-                      <span className="text-emerald-400 font-bold flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                        {language === 'es' ? 'Disponible en Inspection Bay' : 'Available in Inspection Bay'}
+                      <span className="text-emerald-400 font-bold flex items-center gap-1 min-w-0 break-words">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        <span>{language === 'es' ? 'Disponible en Inspection Bay' : 'Available in Inspection Bay'}</span>
                       </span>
                     </div>
                   </div>
 
                   {/* Action button: Test in Inspection Bay */}
-                  <div className="flex items-center justify-between flex-wrap gap-3 pt-2">
-                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                  <div className="flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between sm:flex-wrap gap-3 pt-2">
+                    <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
                       {art.tags.map((tag) => (
                         <span
                           key={tag}
@@ -746,7 +746,7 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
 
                     <button
                       onClick={() => handleInspectArtwork(art.modelTarget)}
-                      className="min-h-[44px] px-4 py-2 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center gap-1.5 transition-all shadow-md [@media(hover:hover)]:group-hover:shadow-[0_0_15px_rgba(153,238,255,0.6)] shrink-0 cursor-pointer"
+                      className="min-h-[44px] w-full justify-center sm:w-auto px-4 py-2 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center gap-1.5 transition-all shadow-md [@media(hover:hover)]:group-hover:shadow-[0_0_15px_rgba(153,238,255,0.6)] shrink-0 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5 text-black" />
                       <span>{t.catalog.inspectBtn}</span>
