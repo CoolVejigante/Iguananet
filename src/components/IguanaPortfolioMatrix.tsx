@@ -638,7 +638,7 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
               {filteredArtworks.map((art) => (
                 <div
                   key={art.id}
-                  className="min-w-0 p-4 sm:p-6 bg-[#162937]/90 border border-[#99EEFF]/25 [@media(hover:hover)]:hover:border-[#99EEFF] clip-chamfer-45 transition-all duration-300 space-y-4 shadow-xl group"
+                  className="min-w-0 flex flex-col gap-4 p-4 sm:p-6 bg-[#162937]/90 border border-[#99EEFF]/25 [@media(hover:hover)]:hover:border-[#99EEFF] clip-chamfer-45 transition-all duration-300 shadow-xl group"
                 >
                   <div className="flex flex-col gap-2 sm:flex-row md:max-lg:flex-col sm:items-start sm:justify-between">
                     <div className="min-w-0 w-full sm:w-auto sm:flex-1 md:max-lg:w-full">
@@ -661,10 +661,6 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                       <span className="px-2 py-0.5 text-[9px] font-mono-telemetry bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 rounded font-bold flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                         <span>{language === 'es' ? 'INSPECCIONABLE' : 'INSPECTABLE'}</span>
-                      </span>
-
-                      <span className="px-2 py-0.5 text-[10px] font-mono-telemetry bg-[#244156] border border-[#99EEFF]/30 text-[#F57E00] rounded font-bold">
-                        {art.specs.triangles}
                       </span>
                     </div>
                   </div>
@@ -700,39 +696,8 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                     {art.description}
                   </p>
 
-                  {/* Technical Specs Grid */}
-                  <div className="p-3 bg-[#0e1b24]/80 border border-[#99EEFF]/15 rounded-lg grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 text-[11px] font-mono-telemetry">
-                    <div className="min-w-0 break-words">
-                      <span className="text-slate-500 block text-[10px]">{language === 'es' ? 'Geometría / Tris' : 'Geometry / Tris'}</span>
-                      <span className="text-[#F57E00] font-bold">{art.specs.triangles}</span>
-                    </div>
-                    <div className="min-w-0 break-words">
-                      <span className="text-slate-500 block text-[10px]">{language === 'es' ? 'Topología / Vértices' : 'Topology / Vertices'}</span>
-                      <span className="text-[#99EEFF] font-bold">{art.specs.vertices}</span>
-                    </div>
-                    <div className="min-w-0 break-words">
-                      <span className="text-slate-500 block text-[10px]">{t.catalog.specsTextures}</span>
-                      <span className="text-slate-200">{art.specs.textures}</span>
-                    </div>
-                    <div className="min-w-0 break-words">
-                      <span className="text-slate-500 block text-[10px]">{t.catalog.specsLighting}</span>
-                      <span className="text-slate-200">{art.specs.pbrType}</span>
-                    </div>
-                    <div className="col-span-1 min-[400px]:col-span-2 min-w-0 break-words">
-                      <span className="text-slate-500 block text-[10px]">{t.catalog.specsCompression}</span>
-                      <span className="text-emerald-400">{art.specs.compression}</span>
-                    </div>
-                    <div className="col-span-1 min-[400px]:col-span-2 min-w-0 pt-1 border-t border-[#99EEFF]/10 flex flex-col items-start sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-1 text-[10px]">
-                      <span className="text-slate-400">{language === 'es' ? 'Estado en Entorno 3D:' : '3D Environment Status:'}</span>
-                      <span className="text-emerald-400 font-bold flex items-center gap-1 min-w-0 break-words">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                        <span>{language === 'es' ? 'Disponible en Inspection Bay' : 'Available in Inspection Bay'}</span>
-                      </span>
-                    </div>
-                  </div>
-
                   {/* Action button: Test in Inspection Bay */}
-                  <div className="flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between sm:flex-wrap gap-3 pt-2">
+                  <div className="mt-auto flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between sm:flex-wrap gap-3 pt-2">
                     <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
                       {art.tags.map((tag) => (
                         <span
